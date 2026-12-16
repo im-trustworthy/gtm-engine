@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GTM Engine — Linear label reference</title>
+<style>
+  :root {
+    --bg: #ffffff; --surface: #f7f7f8; --border: #e6e6e9;
+    --text: #1a1a1a; --muted: #6b6b76; --faint: #8a8a93;
+    --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, monospace;
+    --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #1a1a1d; --surface: #232327; --border: #34343a;
+      --text: #ececf0; --muted: #a0a0aa; --faint: #7c7c87;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font-family: var(--sans);
+         line-height: 1.6; -webkit-font-smoothing: antialiased; }
+  main { max-width: 920px; margin: 0 auto; padding: 40px 24px 64px; }
+  h1 { font-size: 24px; font-weight: 600; margin: 0 0 6px; }
+  h2 { font-size: 18px; font-weight: 600; margin: 0 0 2px; }
+  .lede { color: var(--muted); font-size: 15px; margin: 0 0 28px; }
+  section { background: var(--surface); border: 1px solid var(--border);
+            border-radius: 10px; padding: 18px 20px; margin-bottom: 18px; }
+  .subhead { color: var(--muted); font-size: 13px; margin: 2px 0 14px; }
+  .row { display: grid; grid-template-columns: 180px 1fr; gap: 16px; align-items: baseline;
+         padding: 10px 0; }
+  .row + .row { border-top: 1px solid var(--border); }
+  .chip { display: inline-block; color: #fff; padding: 3px 11px; border-radius: 6px;
+          font-weight: 500; font-size: 13px; font-family: var(--mono); white-space: nowrap; }
+  .desc { font-size: 14.5px; }
+  .note { color: var(--faint); font-size: 13px; }
+  code { font-family: var(--mono); font-size: 0.92em; }
+  .flow { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); }
+  .footer { color: var(--faint); font-size: 13px; margin-top: 8px; line-height: 1.7; }
+  @media (max-width: 560px) { .row { grid-template-columns: 1fr; gap: 4px; } }
+</style>
+</head>
+<body>
+<main>
+  <h1>GTM Engine — Linear label reference</h1>
+  <p class="lede">Every label the engine uses on its Linear board: who sets it and what it triggers. The engine creates these labels with the colors shown. Nothing on this board sends anything; the operator sends by hand.</p>
+
+  <section>
+    <div class="subhead">the happy path — where the main gestures fire</div>
+    <div class="flow">
+      <span>Ready for Review</span><span>→</span>
+      <span class="chip" style="background:#4cb782">approved</span><span>→</span>
+      <span>Staged</span><span>→</span>
+      <span class="note">you send by hand</span><span>→</span>
+      <span class="chip" style="background:#0a66c2">linkedin-sent</span>
+      <span class="note">(or email send auto-detected)</span><span>→</span>
+      <span>In Sequence</span><span>→</span>
+      <span class="note">reply →</span>
+      <span class="chip" style="background:#e2483d">hold</span>
+      <span class="note">/ exhausted →</span>
+      <span class="chip" style="background:#eb5757">needs-disposition</span>
+    </div>
+  </section>
+
+  <section>
+    <h2>The operator sets these — gestures</h2>
+    <div class="subhead">read by the approvals job (hourly on weekdays) · most also work as a column move or a comment · the newest comment wins over a label</div>
+    <div id="g1"></div>
+  </section>
+
+  <section>
+    <h2>The engine sets these — status &amp; sort</h2>
+    <div class="subhead">read-only legibility — don't add these by hand; the pipeline manages them</div>
+    <div id="g2"></div>
+  </section>
+
+  <section>
+    <h2>The engine sets these — reject reasons</h2>
+    <div class="subhead">applied when a draft can't ship; each routes the card to a terminal column</div>
+    <div id="g3"></div>
+  </section>
+
+  <p class="footer">
+    <code>positive</code> and <code>meeting</code> are read but not auto-created — add them yourself, or comment &ldquo;positive&rdquo; / &ldquo;meeting&rdquo;.
+    A ticket labeled <code>run-now</code> starts an on-demand run when the webhook service is deployed (the label name is set by <code>GTM_RUN_NOW_LABEL</code>).
+    Sort the <em>In Sequence</em> column by Priority so cards that owe a send float to the top.
+    The <code>linkedin</code> channel tag (which channel a card is worked on) is different from the <code>linkedin-sent</code> action gesture.
+    Gestures on an agent&rsquo;s own comment are ignored.
+  </p>
+</main>
+
+<script>
+  const rows = {
+    g1: [
+      ["approved","#4cb782","Records the approval; Phase B/C stages the draft into your Gmail; card → Staged.","also: Approved column / comment “approve”"],
+      ["hold","#e2483d","Records a hold and stops any live campaign; posts a held note.","also: Held column / comment “hold”"],
+      ["positive","#57b894","Logs a positive reply to the learning loop; lifecycle → positive (stops follow-ups).","not auto-created"],
+      ["meeting","#26a269","Logs a booked meeting; lifecycle → meeting (stops follow-ups); outranks positive.","not auto-created"],
+      ["linkedin-sent","#0a66c2","Declares a LinkedIn send → ignites the cadence (once), flips the draft to sent, card → In Sequence, starts follow-ups.",""],
+      ["request","#9b59b6","Ad-hoc ask lane; the PM fulfills it then removes the label. A live lead card stays put; a standalone ticket closes to Done.",""],
+      ["intake","#95a2b3","On a ticket titled “Signal report”: its description goes to the SDRs on the next run as leads to verify.",""],
+      ["disp-close","#95a2b3","On an exhausted card: cancel / close the sequence.",""],
+      ["disp-timeout","#56707d","On an exhausted card: park in Timeout to nurture / re-engage later.","comment “timeout 90d” sets the window"],
+      ["disp-multithread","#bb87fc","On an exhausted card: retire it and source a sibling contact at the same account.",""],
+    ],
+    g2: [
+      ["staged","#0fb8a8","Draft is in your Gmail drafts; replaces approved so it can't re-queue. Card sits in Staged.",""],
+      ["follow-up-due","#f2994a","A fresh follow-up is staged/posted; your send is owed. Sets Urgent — floats to the top of In Sequence.",""],
+      ["awaiting-send","#eb5757","A staged touch sat 48h with no detected send — your clock is stalled. Sets Urgent; cleared on send.",""],
+      ["bounced","#e2483d","A delivery bounce came back on this contact's thread: the address is dead and the sequence is stopped. Sets Urgent; fix the address or close the lead.",""],
+      ["follow-up-held","#e2b93b","The scheduler couldn't stage a due follow-up (QA flag, draft/QA failure, thread/recipient gap, cap) — the touch silently retries next run. One comment names the reason; the label latches it so it isn't re-posted each run. Cleared on a successful stage or on stop.",""],
+      ["needs-disposition","#eb5757","A sequence ran out with no reply and owes a fork decision (Urgent). You answer with a disp-* gesture.",""],
+      ["sequence-done","#95a2b3","The sequence is closed / finished. Set with no priority.",""],
+      ["timeout","#56707d","The card is parked in the Timeout column (nurturing).",""],
+      ["email","#4ea7fc","Which channel the card is worked on — set from the chosen channel at ticket open.",""],
+      ["linkedin","#0a66c2","Channel tag — worked on LinkedIn. (Not the linkedin-sent action gesture.)",""],
+      ["x","#1d1d1f","Channel tag — worked on X.",""],
+    ],
+    g3: [
+      ["no-draft","#6b7280","The Drafter produced nothing. → Trash",""],
+      ["hallucination","#eb5757","A fabricated fact — unsalvageable. → Trash",""],
+      ["unsupported-claim","#f2994a","An uncited / overreaching claim — recoverable. → Canceled",""],
+      ["stale-trigger","#f2c94c","The trigger / signal is outdated. → Canceled",""],
+      ["qa-fail","#e2483d","Other QA failure. → Canceled",""],
+      ["pm-hold","#bb87fc","A PM judgment hold. → Canceled",""],
+    ],
+  };
+  const darkText = new Set(["#f2c94c"]); // light chips need dark text
+  for (const [gid, items] of Object.entries(rows)) {
+    const host = document.getElementById(gid);
+    for (const [name, color, desc, note] of items) {
+      const row = document.createElement("div");
+      row.className = "row";
+      const chipWrap = document.createElement("div");
+      const chip = document.createElement("span");
+      chip.className = "chip"; chip.textContent = name;
+      chip.style.background = color;
+      if (darkText.has(color)) chip.style.color = "#222";
+      chipWrap.appendChild(chip);
+      const body = document.createElement("div");
+      body.className = "desc"; body.textContent = desc;
+      if (note) {
+        const n = document.createElement("span");
+        n.className = "note"; n.textContent = " — " + note;
+        body.appendChild(n);
+      }
+      row.append(chipWrap, body);
+      host.appendChild(row);
+    }
+  }
+</script>
+</body>
+</html>

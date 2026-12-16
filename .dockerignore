@@ -1,0 +1,10 @@
+# Keep the Docker build context small and free of secrets. node_modules and dist are rebuilt in the image;
+# .env and local state must never enter the image (secrets are injected as environment variables at runtime).
+node_modules
+dist
+.git
+.env
+.env.*
+*.log
+.DS_Store
+.claude

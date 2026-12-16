@@ -1,0 +1,196 @@
+# GTM Engine: Render Blueprint. Lives at the repo root so Render detects it.
+#
+# Seven cron jobs and one always-on web service (the webhook), all running the same Docker image
+# (deploy/Dockerfile) with a per-service command. Render cron schedules are in UTC. The app enforces its own
+# calendar on top: src/schedule.ts allows the full nightly run only on weekdays in GTM_TIMEZONE (default
+# America/New_York), and the weekend gtm-reconcile job runs in reconcile-only mode, which that gate allows.
+# The UTC times below are chosen for US Eastern mornings; shift them if your GTM_TIMEZONE is elsewhere.
+#
+# NOTHING IS SENT. Every service only stages Gmail drafts and Linear tickets; the operator sends by hand.
+#
+# ── Secrets and per-deployment values ──
+# Render does not allow `sync: false` inside an environment group, so the shared group `gtm-secrets` is
+# declared by name only and its values are entered in the Render dashboard (Blueprint sync never
+# overwrites them). Create the group and fill it before applying the Blueprint. Keys:
+#
+#   Claude auth (pick one mode; see .env.example):
+#     GTM_AUTH_MODE                 api (default) or subscription
+#     ANTHROPIC_API_KEY             when GTM_AUTH_MODE=api
+#     CLAUDE_CODE_OAUTH_TOKEN       when GTM_AUTH_MODE=subscription (from `claude setup-token`);
+#                                   do not also set ANTHROPIC_API_KEY, the engine refuses that combination
+#   Integrations:
+#     SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY
+#     APOLLO_API_KEY
+#     LINEAR_API_KEY, GTM_LINEAR_TEAM_ID
+#     GOOGLE_OAUTH_CLIENT_ID, GOOGLE_OAUTH_CLIENT_SECRET, GOOGLE_OAUTH_REFRESH_TOKEN
+#     GTM_CRM_SHEET_ID              optional sheet export
+#   Operator:
+#     GTM_OPERATOR_NAME, GTM_REVIEW_EMAIL   (required from rollout phase B on)
+#   Webhook:
+#     LINEAR_WEBHOOK_SECRET, GTM_TRIGGER_TOKEN
+#
+# Values that differ per service are declared on the service with `sync: false`, so Render asks for them
+# when the Blueprint is first applied and never stores them in this file.
+#
+# ── Rollout phase ──
+# Every service starts at GTM_ROLLOUT_PHASE "A" (dry run: no Gmail drafts and no Apollo credits). Move to B
+# (approved emails become Gmail drafts) and then C (on-demand and eager email reveals) by changing the value
+# per service.
+# Services may differ, for example gtm-approvals at C for on-demand email reveal while gtm-nightly stays at B.
+# No phase sends email.
+#
+# ── Heartbeats ──
+# Each cron command is wrapped in ./with-heartbeat.sh, which pings $HC_PING_URL/start before the run and
+# $HC_PING_URL/<exit-code> after it (a Healthchecks.io-style check). The monitor alerts on a late or failed
+# ping, which catches what the in-app watchdog cannot see: a cron that never fired, a boot failure, a config
+# error before the run is recorded, an out-of-memory kill, or the watchdog itself dying. HC_PING_URL is set
+# per service; when it is empty the wrapper does nothing. The always-on webhook is not wrapped; Render
+# health-checks it on /health.
+#
+# ── Memory ──
+# A full pipeline run holds Node, the Agent SDK and up to GTM_PIPELINE_CONCURRENCY (default 4) `claude` CLI
+# subprocesses at the drafting peak. That exceeds 512 MB, so the services that run drafters concurrently
+# (gtm-nightly, gtm-followups, gtm-webhook) use `plan: standard` (2 GB). The others stay on the default plan.
+#
+# ── Optional modules ──
+# All default to off in code (src/config.ts). Add them to a service's envVars to turn them on, for example
+# GTM_PM_REVIEW_QUEUE on gtm-requests and gtm-nightly, GTM_ACCOUNT_TICKETS or GTM_RECYCLE_BENCH_FIRST on
+# gtm-nightly and gtm-webhook, GTM_EAGER_REVEAL (phase C) on gtm-nightly and gtm-webhook.
+
+envVarGroups:
+  - name: gtm-secrets
+    # Values are managed in the Render dashboard (see the key list above) and never committed.
+
+services:
+  # Nightly pipeline: intake (detect the operator's sends and prospects' replies), source, qualify, draft,
+  # QA, PM review, Linear tickets, and the morning brief. 06:00 UTC Mon–Fri, before a 09:00 US Eastern brief.
+  - type: cron
+    name: gtm-nightly
+    runtime: docker
+    dockerfilePath: ./deploy/Dockerfile
+    schedule: "0 6 * * 1-5"            # 06:00 UTC Mon–Fri; run.ts also gates the full run to weekdays
+    dockerCommand: ./with-heartbeat.sh node dist/run.js
+    plan: standard                     # 2 GB: runs the full pipeline with concurrent drafters (see the header)
+    envVars:
+      - fromGroup: gtm-secrets
+      - key: HC_PING_URL
+        sync: false                    # this service's heartbeat URL; empty turns heartbeats off
+      - key: GTM_ROLLOUT_PHASE
+        value: A
+
+  # Weekend reconcile: board pickup only. On Saturday and Sunday this lighter run does intake reconciliation
+  # (detect the operator's sends, which start or re-anchor follow-up sequences and move cards to In Sequence,
+  # and prospects' replies, which stop sequences and move cards to Replied), the awaiting-send sweep and the
+  # exhaustion sweeps. `--reconcile-only` stops right after: no sourcing, no brief, no Apollo spend. It runs
+  # twice a day so weekend activity shows on the board the same day.
+  - type: cron
+    name: gtm-reconcile
+    runtime: docker
+    dockerfilePath: ./deploy/Dockerfile
+    schedule: "0 6,21 * * 6,0"         # 06:00 and 21:00 UTC, Saturday and Sunday
+    dockerCommand: ./with-heartbeat.sh node dist/run.js --reconcile-only
+    plan: starter                      # reconciliation only, no drafters; 512 MB is enough
+    envVars:
+      - fromGroup: gtm-secrets
+      - key: HC_PING_URL
+        sync: false                    # this service's heartbeat URL; empty turns heartbeats off
+      - key: GTM_ROLLOUT_PHASE
+        value: A
+
+  # Follow-ups: the sequence scheduler. For each active sequence whose cadence clock is due, it drafts the
+  # next touch with a hook the contact has not seen, QAs it, stages it as a Gmail draft in the first touch's
+  # thread (phase B/C), and puts the draft on the Linear card. It runs after gtm-nightly so the email cap
+  # reflects the night's new drafts, and before gtm-approvals so due follow-ups get first claim on the cap.
+  # It does nothing until a sequence has started (the operator's first send, detected by intake).
+  - type: cron
+    name: gtm-followups
+    runtime: docker
+    dockerfilePath: ./deploy/Dockerfile
+    schedule: "0 7 * * 1-5"            # 07:00 UTC weekdays: after gtm-nightly, before gtm-approvals
+    dockerCommand: ./with-heartbeat.sh node dist/followups.js
+    plan: standard                     # 2 GB: drafts up to GTM_PIPELINE_CONCURRENCY follow-ups at once
+    envVars:
+      - fromGroup: gtm-secrets
+      - key: HC_PING_URL
+        sync: false                    # this service's heartbeat URL; empty turns heartbeats off
+      - key: GTM_ROLLOUT_PHASE
+        value: A
+
+  # Apollo calibration, every two weeks. The cron fires weekly with --scheduled and calibrate.ts skips odd
+  # ISO weeks. It writes a PENDING playbook version that the operator approves (`npm run calibrate -- --approve N`).
+  - type: cron
+    name: gtm-calibrate
+    runtime: docker
+    dockerfilePath: ./deploy/Dockerfile
+    schedule: "0 12 * * 0"             # Sunday 12:00 UTC; the even-week guard makes it biweekly
+    dockerCommand: ./with-heartbeat.sh node dist/calibrate.js --scheduled
+    envVars:
+      - fromGroup: gtm-secrets
+      - key: HC_PING_URL
+        sync: false                    # this service's heartbeat URL; empty turns heartbeats off
+      - key: GTM_CALIBRATION_CREDITS
+        value: "25"                    # credit budget per calibration pass (code default 60)
+
+  # Watchdog: alerts when a run started but never produced a brief (status still running or failed, no
+  # completed_at). 14:30 UTC is after a 09:00 US Eastern brief in both standard and daylight time.
+  - type: cron
+    name: gtm-watchdog
+    runtime: docker
+    dockerfilePath: ./deploy/Dockerfile
+    schedule: "30 14 * * 1-5"
+    dockerCommand: ./with-heartbeat.sh node dist/watchdog.js
+    envVars:
+      - fromGroup: gtm-secrets
+      - key: HC_PING_URL
+        sync: false                    # this service's heartbeat URL; empty turns heartbeats off
+
+  # Approvals: reads the operator's gestures on Linear cards (approve, hold, positive, meeting,
+  # linkedin-sent, disp-*) and records them. From phase B on it stages approved emails as Gmail drafts and
+  # moves the card to Staged; in phase C it can reveal a missing email address first. Hourly during US
+  # Eastern business hours on weekdays; it can also be triggered by hand from the Render dashboard.
+  - type: cron
+    name: gtm-approvals
+    runtime: docker
+    dockerfilePath: ./deploy/Dockerfile
+    schedule: "0 13-21 * * 1-5"        # 13:00–21:00 UTC hourly, weekdays
+    dockerCommand: ./with-heartbeat.sh node dist/approvals.js
+    envVars:
+      - fromGroup: gtm-secrets
+      - key: HC_PING_URL
+        sync: false                    # this service's heartbeat URL; empty turns heartbeats off
+      - key: GTM_ROLLOUT_PHASE
+        value: A
+
+  # Requests: the ad-hoc request lane. The operator labels a Linear ticket `request` and the PM plans and
+  # answers it, then removes the label. With GTM_PM_REVIEW_QUEUE=true it also works the 'PM Review' column
+  # as a queue. Same hours as gtm-approvals so comments get a same-day answer.
+  - type: cron
+    name: gtm-requests
+    runtime: docker
+    dockerfilePath: ./deploy/Dockerfile
+    schedule: "0 13-21 * * 1-5"        # 13:00–21:00 UTC hourly, weekdays
+    dockerCommand: ./with-heartbeat.sh node dist/requests.js
+    envVars:
+      - fromGroup: gtm-secrets
+      - key: HC_PING_URL
+        sync: false                    # this service's heartbeat URL; empty turns heartbeats off
+      - key: GTM_ROLLOUT_PHASE
+        value: A
+
+  # On-demand trigger, the one always-on process. Linear calls POST /webhook/linear (HMAC-verified with
+  # LINEAR_WEBHOOK_SECRET) when a ticket gets the `run-now` label; POST /trigger (bearer GTM_TRIGGER_TOKEN) is
+  # the fallback. Both start `node dist/run.js --linear` and return 202. Render injects PORT and health-checks
+  # /health. `plan: standard` keeps it always on and fits the full pipeline it starts (a free web service
+  # would spin down and miss webhooks). After deploying, point a Linear webhook at
+  # https://<your-service>.onrender.com/webhook/linear with the same secret.
+  - type: web
+    name: gtm-webhook
+    runtime: docker
+    dockerfilePath: ./deploy/Dockerfile
+    dockerCommand: node dist/webhook.js
+    healthCheckPath: /health
+    plan: standard
+    envVars:
+      - fromGroup: gtm-secrets
+      - key: GTM_ROLLOUT_PHASE
+        value: A                       # keep in step with gtm-nightly: this service starts the same pipeline

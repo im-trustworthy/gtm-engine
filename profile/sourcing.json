@@ -1,0 +1,75 @@
+{
+  "apollo": {
+    "personTitles": [
+      "Head of Marketing Operations",
+      "Director of Marketing Operations",
+      "VP Demand Generation",
+      "Director of Demand Generation",
+      "Head of Growth",
+      "VP Revenue Operations",
+      "Director of Revenue Operations",
+      "VP Marketing",
+      "CMO"
+    ],
+    "personSeniorities": ["c_suite", "vp", "head", "director"],
+    "personLocations": ["United States", "Canada"],
+    "organizationLocations": ["United States", "Canada"],
+    "employeeRanges": ["51,200", "201,500", "501,1000"],
+    "keywordTags": ["b2b", "saas"],
+    "excludeTitles": ["recruiter", "intern", "sales development representative"],
+    "excludeDomains": ["brightwater.example"]
+  },
+  "qualifiedPerSegment": 15,
+  "segments": [
+    {
+      "key": "b2b_software",
+      "label": "SDR-1 · B2B software",
+      "focus": "B2B software companies with a marketing team of 10 or more and a CRM in place. A recent funding round, a marketing leadership change or a CRM migration makes a strong trigger. Do NOT source marketing agencies (SDR-3) or fintech and payments companies (SDR-2).",
+      "industries": [
+        "B2B SaaS",
+        "developer tools",
+        "security software",
+        "HR and workplace software",
+        "vertical SaaS"
+      ],
+      "targetCount": 30,
+      "useAudiencesDoc": true
+    },
+    {
+      "key": "fintech",
+      "label": "SDR-2 · Fintech and payments",
+      "focus": "B2B fintech, payments and insurance-technology companies that market to businesses and run paid acquisition. Regulated buyers often care most about reconciled reporting. Do NOT source general B2B software (SDR-1) or agencies (SDR-3).",
+      "industries": [
+        "B2B payments",
+        "spend management",
+        "lending platforms",
+        "insurance technology",
+        "accounting software"
+      ],
+      "targetCount": 30,
+      "useAudiencesDoc": true,
+      "sizeFloor": {
+        "minEmployees": 50,
+        "verticalKeywords": ["crypto", "blockchain", "web3"],
+        "exceptVerticalKeywords": ["payments"],
+        "reason": "Early-stage crypto companies rarely have a marketing team large enough to need attribution software."
+      }
+    },
+    {
+      "key": "agencies",
+      "label": "SDR-3 · B2B marketing agencies",
+      "focus": "Agencies that run paid and lifecycle marketing for several B2B clients. One agency relationship can reach many client accounts. Do NOT source in-house teams at software or fintech companies (SDR-1 and SDR-2).",
+      "industries": [
+        "B2B demand generation agencies",
+        "performance marketing agencies",
+        "marketing operations consultancies"
+      ],
+      "targetCount": 20,
+      "useAudiencesDoc": false,
+      "sizeFloor": {
+        "minEmployees": 15,
+        "reason": "Agencies under 15 people seldom buy tooling on behalf of clients."
+      }
+    }
+  ]
+}

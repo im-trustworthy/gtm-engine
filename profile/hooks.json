@@ -1,0 +1,37 @@
+[
+  {
+    "id": "signal-loss",
+    "label": "Signal Loss",
+    "use": "ad-platform or browser tracking changes broke their attribution; they can no longer tie spend to pipeline"
+  },
+  {
+    "id": "dirty-crm",
+    "label": "Dirty CRM",
+    "use": "duplicate, stale or mis-owned records are slowing routing or corrupting reports"
+  },
+  {
+    "id": "migration-moment",
+    "label": "Migration Moment",
+    "use": "a CRM or marketing automation migration is under way or just finished"
+  },
+  {
+    "id": "new-leader",
+    "label": "New Leader, First 90 Days",
+    "use": "a new CMO, VP Marketing or RevOps leader who needs a trusted baseline fast"
+  },
+  {
+    "id": "post-funding-scale",
+    "label": "Post-Funding Scale-Up",
+    "use": "a fresh round with a growth target means more paid spend that must prove pipeline"
+  },
+  {
+    "id": "board-reporting",
+    "label": "Board-Ready Reporting",
+    "use": "marketing and sales report different pipeline numbers to leadership or the board"
+  },
+  {
+    "id": "agency-multiplier",
+    "label": "Agency Multiplier",
+    "use": "an agency that can bring attribution and cleanup to many client accounts at once"
+  }
+]

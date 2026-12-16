@@ -1,0 +1,19 @@
+name: sweep
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  sweep:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Publish sweep
+        run: python3 scripts/sweep.py --stage ci --no-gitleaks
+        env:
+          SWEEP_DENYLIST: ${{ secrets.SWEEP_DENYLIST }}
+      - name: Secret scan
+        run: docker run --rm -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks:latest git /repo --no-banner --redact

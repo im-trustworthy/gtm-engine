@@ -1,0 +1,35 @@
+{
+  "dimensions": {
+    "icpFit": {
+      "weight": 30,
+      "label": "ICP Fit",
+      "guide": "How closely the company and contact match an audience in audiences.md: a B2B company with a real marketing team, a CRM in place, and a contact who owns marketing ops, demand generation or revenue operations."
+    },
+    "signalStrength": {
+      "weight": 25,
+      "label": "Signal Strength",
+      "guide": "How concrete and sourced the trigger is. A dated funding round, a leadership hire or a CRM migration with a link scores high; a vague 'growing fast' scores low."
+    },
+    "timing": {
+      "weight": 20,
+      "label": "Timing",
+      "guide": "Whether the trigger is current. Events in the last 60 days, or a planning cycle about to start, score high; anything that has fully played out scores low."
+    },
+    "reachability": {
+      "weight": 15,
+      "label": "Reachability",
+      "guide": "Whether the right person can be reached: a named decision-maker with a likely email scores high; a generic inbox or an unreachable seat scores low."
+    },
+    "strategicValue": {
+      "weight": 10,
+      "label": "Strategic Value",
+      "guide": "Upside beyond one deal: a well-known logo in its niche, an agency with many clients, or a company likely to expand from one product to both."
+    }
+  },
+  "tiers": {
+    "A": 80,
+    "B": 60,
+    "C": 40
+  },
+  "minScoreToPursue": 60
+}

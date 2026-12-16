@@ -1,0 +1,21 @@
+-- Hook-id canonicalization. Intentionally a no-op: it changes no schema and no data.
+--
+-- Hook ids are canonicalized at write time: canonicalizeHookId (src/agents/hook-catalog.ts) maps every hook
+-- id the AE and Drafter produce onto an id from the profile's hooks.json (or the fallback `novel-angle`)
+-- before it is stored in ab_log.hook_id, drafts.hook_id, contacts.assigned_hook_id or
+-- campaign_state.hooks_used. A new database therefore only ever holds canonical ids, and the per-hook rows of
+-- gtm_hook_performance (0022) pool correctly.
+--
+-- A database that holds rows written before canonicalization, or written under a different hooks.json, can
+-- be cleaned up with the audit tool:
+--
+--     npm run audit-hook-ids          # source: src/tools/audit-hook-ids.ts
+--
+-- It reads the distinct hook ids present in those four columns (SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY
+-- must be set), never writes to the database, and prints a mapping report plus an idempotent UPDATE script
+-- for the non-canonical ids. Review the report, then run the script against that database yourself.
+--
+-- The number is kept so the migration sequence stays contiguous. The statement below does nothing; it is
+-- here so tools that reject an empty migration accept this file.
+
+select 1;
