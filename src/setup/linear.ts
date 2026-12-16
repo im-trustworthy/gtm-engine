@@ -3,8 +3,10 @@
 //   npm run setup:linear               create whatever is missing; existing states and labels are left alone
 //   npm run setup:linear -- --dry-run  print the states and labels the engine expects, change nothing
 //
-// The nightly run also ensures these on start-up, so this script is a convenience: it lets you see the board
-// before the first run and arrange the columns the way you like. docs/linear-labels.html explains each label.
+// The nightly run (Coordinator.init in src/orchestrator/coordinator.ts) also ensures the workflow states and the
+// labels the engine writes on start-up, but not `intake` or the run-now label: only this script creates those.
+// It also lets you see the board before the first run and arrange the columns the way you like.
+// docs/linear-labels.html explains each label. `positive` and `meeting` are read but created by neither.
 
 import 'dotenv/config';
 import { pathToFileURL } from 'node:url';

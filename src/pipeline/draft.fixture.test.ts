@@ -137,3 +137,24 @@ describe('audiencesDoc injection', () => {
     expect(input.audiencesDoc.length).toBeGreaterThan(0);
   });
 });
+
+// The operator signs every draft: GTM_OPERATOR_NAME reaches the Drafter, never a voice-sample name.
+describe('signOffName', () => {
+  it('draft() passes the operator name from config', async () => {
+    mockRunAgent.mockResolvedValue(cannedDraftResult());
+    const ctx = makeRunContext();
+    ctx.config.operatorName = 'Jordan Vale';
+    await draft(ctx, [makeQualifiedLead()], emptyEnrichResult());
+    const input = JSON.parse((mockRunAgent.mock.calls[0]![0] as { input: string }).input);
+    expect(input.signOffName).toBe('Jordan Vale');
+  });
+
+  it('draft() passes null when no operator name is set', async () => {
+    mockRunAgent.mockResolvedValue(cannedDraftResult());
+    const ctx = makeRunContext();
+    ctx.config.operatorName = '  ';
+    await draft(ctx, [makeQualifiedLead()], emptyEnrichResult());
+    const input = JSON.parse((mockRunAgent.mock.calls[0]![0] as { input: string }).input);
+    expect(input.signOffName).toBeNull();
+  });
+});

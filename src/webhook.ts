@@ -23,9 +23,10 @@ import { dirname, resolve } from 'node:path';
 import { assertAgentAuth, canStartRun } from './guardrails/index';
 
 const PORT = Number(process.env.PORT) || 3000;
-// dist/run.js sits next to dist/webhook.js (both bundled by esbuild). Resolve from our own location so the
-// spawn works regardless of the process cwd.
-const RUN_SCRIPT = resolve(dirname(fileURLToPath(import.meta.url)), 'run.js');
+// The run entry point sits next to this file: dist/run.js in the bundle, src/run.ts under tsx
+// (`npm run webhook`). Resolve from our own location so the spawn works regardless of the process cwd.
+const SELF = fileURLToPath(import.meta.url);
+const RUN_SCRIPT = resolve(dirname(SELF), SELF.endsWith('.ts') ? 'run.ts' : 'run.js');
 const RUN_NOW_LABEL = (process.env.GTM_RUN_NOW_LABEL || 'run-now').toLowerCase();
 // Optional: Linear's Issue webhook may carry only `labelIds` (UUIDs), not hydrated `labels[].name`. Set
 // this to the run-now label's id to match that shape. The per-event log below reveals which shape arrives.
@@ -93,7 +94,8 @@ function spawnRun(reason: string): boolean {
   runInFlight = true;
   lastRunStartAt = Date.now();
   process.stderr.write(`[webhook] starting run (${reason})\n`);
-  const child = spawn(process.execPath, [RUN_SCRIPT, '--linear'], { stdio: 'inherit' });
+  // process.execArgv carries tsx's loader flags when running from source, and nothing in the bundle.
+  const child = spawn(process.execPath, [...process.execArgv, RUN_SCRIPT, '--linear'], { stdio: 'inherit' });
   child.on('exit', (code) => {
     runInFlight = false;
     process.stderr.write(`[webhook] run (${reason}) exited with code ${code}\n`);
@@ -134,9 +136,9 @@ async function handleLinear(req: IncomingMessage, res: ServerResponse): Promise<
   }
   // Replay protection: Linear stamps webhookTimestamp (ms). Any change to the body (incl. removing the
   // timestamp) breaks the HMAC, so a valid signature guarantees the original timestamp is intact — reject
-  // it once stale.
+  // it once stale, and reject a signed body that carries no timestamp at all.
   const ts = Number(payload?.webhookTimestamp);
-  if (Number.isFinite(ts) && Math.abs(Date.now() - ts) > MAX_SIGNATURE_AGE_MS) {
+  if (!Number.isFinite(ts) || Math.abs(Date.now() - ts) > MAX_SIGNATURE_AGE_MS) {
     return send(res, 400, 'stale webhook');
   }
   const action = String(payload?.action ?? '');

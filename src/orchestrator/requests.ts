@@ -314,7 +314,9 @@ async function runFetchSource(
   if (!sourceText.trim()) return { result: 'The source was empty — nothing to extract.' };
 
   const capped = sourceText.slice(0, MAX_SOURCE_CHARS);
-  const w = wiringFor('analyst', acct);
+  // The source is private mail or Drive content, so this step gets NO tools besides submit_result: with
+  // WebFetch, WebSearch or Apollo an injected instruction in the source could carry it off-site.
+  const w = { tools: [], allowedToolNames: [] as string[], disallowedToolNames: wiringFor('analyst', acct).disallowedToolNames };
   const prior = priorWork ? `\n\nPRIOR STEP OUTPUT:\n${priorWork}` : '';
   const input = JSON.stringify({
     task:

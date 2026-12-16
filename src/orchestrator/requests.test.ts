@@ -198,6 +198,18 @@ describe('processRequests — fetch_source (pull from email/Drive + distribute)'
     expect(res.processed).toHaveLength(1);
   });
 
+  it('gives the agent that reads private mail or Drive content no web or Apollo tools', async () => {
+    fetchPlan('https://docs.google.com/document/d/ABC/edit');
+    mParseDrive.mockReturnValue('ABC');
+    mList.mockResolvedValue([reqIn('Backlog')]);
+
+    await processRequests(config());
+
+    const call = mRunAgent.mock.calls.find((c: any) => c[0]?.agent === 'analyst')![0] as any;
+    expect(call.tools).toEqual([]);
+    expect(call.allowedToolNames).toEqual([]);
+  });
+
   it('an email ask → searches the inbox, reads the top hit body, feeds it to the Analyst', async () => {
     fetchPlan('from:jane@acme.example subject:contract');
     mSearch.mockResolvedValue([{ id: 'm1', threadId: 't', from: 'jane@acme.example', subject: 'Contract', date: 'D', snippet: '' }]);

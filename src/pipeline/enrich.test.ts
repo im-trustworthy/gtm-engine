@@ -1,4 +1,4 @@
-// Phase 4 — Enrich. Pins two things: (1) the legacy A-tier/email-channel/needed gate that fires
+// Enrich step tests. Pins two things: (1) the legacy A-tier/email-channel/needed gate that fires
 // whenever eager mode ISN'T active (flag off, or any phase but C); and
 // (2) EAGER REVEAL (GTM_EAGER_REVEAL) — Phase C + the flag widens the need-set
 // to any tier/channel, batch-excludes contacts with a work_email already on file, skips (never

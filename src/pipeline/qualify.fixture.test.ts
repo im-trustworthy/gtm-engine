@@ -74,22 +74,22 @@ describe('qualifySegment directive (re-engage)', () => {
   });
 });
 
-describe('salesRoundupTranscripts injection', () => {
-  it('passes ctx.salesRoundupTranscripts into the AE input verbatim, with the context note in the task', async () => {
+describe('meetingTranscripts injection', () => {
+  it('passes ctx.meetingTranscripts into the AE input verbatim, with the context note in the task', async () => {
     mockRunAgent.mockResolvedValue(cannedQualifyResult({ disposition: 'pursue', score: 85 }));
-    const ctx = makeRunContext({ salesRoundupTranscripts: 'WEEK 42 — fintech landing; crypto cooling.' });
+    const ctx = makeRunContext({ meetingTranscripts: 'WEEK 42 — fintech landing; crypto cooling.' });
     await qualify(ctx, makeCandidatePool([makeCandidateContact()]));
     const input = JSON.parse((mockRunAgent.mock.calls[0]![0] as { input: string }).input);
-    expect(input.salesRoundupTranscripts).toBe('WEEK 42 — fintech landing; crypto cooling.');
+    expect(input.meetingTranscripts).toBe('WEEK 42 — fintech landing; crypto cooling.');
     expect(input.task).toContain('WEEK-OVER-WEEK CONTEXT');
   });
 
   it('injects null when no transcripts are loaded (absence is not a penalty)', async () => {
     mockRunAgent.mockResolvedValue(cannedQualifyResult({ disposition: 'pursue', score: 85 }));
-    const ctx = makeRunContext(); // salesRoundupTranscripts defaults to null
+    const ctx = makeRunContext(); // meetingTranscripts defaults to null
     await qualify(ctx, makeCandidatePool([makeCandidateContact()]));
     const input = JSON.parse((mockRunAgent.mock.calls[0]![0] as { input: string }).input);
-    expect(input.salesRoundupTranscripts).toBeNull();
+    expect(input.meetingTranscripts).toBeNull();
   });
 });
 

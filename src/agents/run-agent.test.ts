@@ -30,7 +30,9 @@ function submitHandler(arg: Arg): (args: unknown) => Promise<unknown> {
   return submit.handler;
 }
 
-beforeEach(() => queryMock.mockReset());
+beforeEach(() => {
+  queryMock.mockReset();
+});
 
 describe('runAgent — hard-timeout salvage', () => {
   it('salvages the last submitted result when the agent is aborted mid-run', async () => {
@@ -108,5 +110,45 @@ describe('runAgent — hard-timeout salvage', () => {
     });
 
     await expect(runAgent({ agent: 'sdr', input: '{}', resultSchema: schema })).rejects.toThrow(/no submitted result/);
+  });
+});
+
+// The guardrails must run on every tool call. The SDK auto-approves names in `allowedTools` without calling
+// canUseTool, so runAgent registers a PreToolUse hook; these tests call that hook the way the SDK would.
+describe('runAgent — PreToolUse guard hook', () => {
+  type HookOut = { hookSpecificOutput?: { permissionDecision?: string; permissionDecisionReason?: string } };
+  async function capturedHook(allowed: string[]): Promise<(name: string, input: unknown) => Promise<HookOut>> {
+    let options: any;
+    queryMock.mockImplementation((arg: Arg) => {
+      options = arg.options;
+      async function* gen() {
+        await submitHandler(arg)({ items: [] });
+        yield { type: 'assistant', message: { content: [{ type: 'text', text: 'done' }] } };
+      }
+      return gen();
+    });
+    await runAgent({ agent: 'sdr', input: '{}', resultSchema: schema, allowedToolNames: allowed });
+    const hook = options.hooks?.PreToolUse?.[0]?.hooks?.[0];
+    expect(typeof hook, 'runAgent must register a PreToolUse hook').toBe('function');
+    expect(options.allowedTools).toEqual(expect.arrayContaining(allowed));
+    return (name, input) =>
+      hook({ hook_event_name: 'PreToolUse', tool_name: name, tool_input: input, tool_use_id: 't1' }, 't1', { signal: new AbortController().signal });
+  }
+
+  it('denies a send-shaped tool even though it is allowlisted', async () => {
+    const call = await capturedHook(['mcp__gtm_pipeline__gmail_send_message']);
+    const out = await call('mcp__gtm_pipeline__gmail_send_message', {});
+    expect(out.hookSpecificOutput?.permissionDecision).toBe('deny');
+  });
+
+  it('denies a WebFetch to a private address and allows a public one', async () => {
+    const call = await capturedHook(['WebFetch']);
+    expect((await call('WebFetch', { url: 'http://[::ffff:169.254.169.254]/latest/meta-data/' })).hookSpecificOutput?.permissionDecision).toBe('deny');
+    expect((await call('WebFetch', { url: 'https://northwind.example/news' })).hookSpecificOutput).toBeUndefined();
+  });
+
+  it('denies a tool that is not allowlisted', async () => {
+    const call = await capturedHook(['WebSearch']);
+    expect((await call('Bash', { command: 'ls' })).hookSpecificOutput?.permissionDecision).toBe('deny');
   });
 });

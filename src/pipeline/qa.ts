@@ -1,4 +1,4 @@
-// Phase 6 — QA (QA Analyst).
+// Nightly step: QA (QA Analyst).
 //
 // Validates every draft: seller-claim accuracy traceable to the proof bank (the company doc), PROSPECT-fact
 // traceability (no invented product/campaign/date claims), voice match, channel-appropriateness +
@@ -7,13 +7,13 @@
 // ticket). Code-level guardrails (cap, suppression, no-send) remain authoritative regardless.
 
 import { readFileSync } from 'node:fs';
-import type { RunContext, DraftPackage, QaResult, QualifiedLead } from './types';
+import type { RunContext, DraftPackage, QaResult, QaFlag, QualifiedLead, Draft } from './types';
 import { runAgent } from '../agents/run-agent';
 import { wiringFor } from '../agents/tool-allowlist';
 import { QaResultSchema } from '../agents/schemas';
 import { profilePath, readProfileDoc } from '../profile/index';
 import { learningsViewFor } from './learnings-view';
-import { gap, errMsg, recentHookIds } from './util';
+import { gap, errMsg, recentHookIds, draftKey } from './util';
 
 export async function qa(ctx: RunContext, packages: DraftPackage[], leads: QualifiedLead[] = []): Promise<QaResult> {
   const w = wiringFor('qa', ctx.creditAccountant);
@@ -70,13 +70,13 @@ export async function qa(ctx: RunContext, packages: DraftPackage[], leads: Quali
       'URL for it; a2\'s verbatim+audience-match test is its complete sourcing requirement, not a gap check (b) ' +
       'also has to close. ' +
       '(b2) SIGNAL CURRENCY — a claim being TRUE and sourced is NOT enough; a cited trigger must also be ' +
-      'CURRENT. If a draft cites an ongoing relationship/partnership/sponsorship/deal in the PRESENT TENSE or ' +
-      'as the why-now ("you sponsor", "still deep in", "your partnership shows"), REVISE it (soften to past ' +
+      'CURRENT. If a draft cites an ongoing relationship/partnership/integration/contract in the PRESENT TENSE or ' +
+      'as the why-now ("you are partnered with", "still deep in", "your partnership shows"), REVISE it (soften to past ' +
       'tense — "your history with that partner" — or generalize) when you can SEE the relationship is expired / non-' +
       "renewed / in its final term / absent from the partner's current channels, OR its latest source " +
       'predates the recency bar for its TYPE and a quick WebSearch/apollo_news_search cannot confirm it is ' +
-      'still live. Use the SAME per-type horizon as sourcing/qualify: fast-moving signals (sponsorship/' +
-      'activation/campaign) need a source within ~6 months; for a mid-term long-horizon deal (a multi-year ' +
+      'still live. Use the SAME per-type horizon as sourcing/qualify: fast-moving signals (launch/' +
+      'campaign/expansion) need a source within ~6 months; for a mid-term long-horizon deal (a multi-year ' +
       'contract or platform commitment) an original-announcement URL with no contrary signal is sufficient — do NOT ' +
       'REVISE a plausibly-mid-term deal merely because its founding source is over a year old. Treat a multi-' +
       'year relationship as having a lifecycle (active/expiring/lapsed/non-renewed), NOT a one-time event — ' +
@@ -126,9 +126,44 @@ export async function qa(ctx: RunContext, packages: DraftPackage[], leads: Quali
     maxTurns: 30,
     onUsage: ctx.tokens.sink('qa', 'qa'),
   });
-  // Deterministically enforce the LinkedIn char limit AFTER the agent (its length judgment is
-  // unreliable for exact counts). An over-limit LinkedIn draft never reaches `passed`.
-  return enforceLinkedinLength(result, ctx.config.linkedinMaxChars);
+  // QA judges drafts; it never writes them. Pin every verdict to the Drafter's own copy first, then
+  // deterministically enforce the LinkedIn char limit (the agent's length judgment is unreliable for exact
+  // counts). An over-limit LinkedIn draft never reaches `passed`.
+  return enforceLinkedinLength(pinToSubmittedDrafts(result, packages), ctx.config.linkedinMaxChars);
+}
+
+/** Replace each draft in QA's verdict with the exact draft that was submitted for review, matched by
+ *  draftKey. QA reads untrusted pages, so a `passed` draft whose text QA rewrote, or one it invented, must
+ *  never reach the operator or Gmail unreviewed. A passed draft with no submitted match is moved to
+ *  `flagged` (reason `qa-fail`); unmatched flags and revision requests are dropped. Pure. */
+export function pinToSubmittedDrafts(result: QaResult, packages: DraftPackage[]): QaResult {
+  const submitted = new Map<string, Draft>();
+  for (const p of packages) for (const d of p.drafts) submitted.set(draftKey(d), d);
+  const seen = new Set<string>();
+  const passed: Draft[] = [];
+  const unknown: QaFlag[] = [];
+  for (const d of result.passed) {
+    const k = draftKey(d);
+    const original = submitted.get(k);
+    if (!original) {
+      unknown.push({ draft: d, reason: 'QA returned a draft that was not submitted for review', guardrail: 'qa-fail' });
+      continue;
+    }
+    if (seen.has(k)) continue;
+    seen.add(k);
+    passed.push(original);
+  }
+  const pin = (flags: QaFlag[]): QaFlag[] =>
+    flags.flatMap((f) => {
+      const original = submitted.get(draftKey(f.draft));
+      return original ? [{ ...f, draft: original }] : [];
+    });
+  return {
+    ...result,
+    passed,
+    flagged: [...pin(result.flagged), ...unknown],
+    revisionRequests: pin(result.revisionRequests),
+  };
 }
 
 /** Bounce any LinkedIn draft QA PASSED that exceeds `maxChars` to `revisionRequests` (the

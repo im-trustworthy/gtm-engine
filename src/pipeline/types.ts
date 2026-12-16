@@ -128,7 +128,7 @@ export interface RunContext {
   /** Most-recent weekly sales-meeting notes from Drive (matched by title) — joined + capped, loaded once at
    *  intake (best-effort; null when disabled / none found / Drive error). Week-over-week CONTEXT for the AE
    *  only — NEVER citable (drafts cite only the company doc's proof points). */
-  salesRoundupTranscripts: string | null;
+  meetingTranscripts: string | null;
   /** Recent runs' working memory (accountsTouched / hooksTried), so phases can avoid repeats + reuse. */
   recentMemory: RunMemoryEntry[];
   /** Ranked hook + per-tier reply outcomes (outcome learning) — real once Gmail flips ab_log. */
@@ -155,7 +155,7 @@ export interface RunContext {
   recentDraftEdits: DraftEditEvent[];
 }
 
-// ── Phase 1: Intake ──
+// ── Intake ──
 export interface IntakeTicketRef {
   id: string;
   title: string;
@@ -173,7 +173,7 @@ export interface IntakeResult {
   learnings: LearningsDoc | null;
   apolloPlaybook: PlaybookDoc | null;
   /** Drive sales-meeting notes loaded at intake; null when disabled / none / Drive error. */
-  salesRoundupTranscripts: string | null;
+  meetingTranscripts: string | null;
   hookPerformance: HookPerformanceRow[];
   conversionByTier: TierConversionRow[];
   emailBudgetRemaining: number;
@@ -190,7 +190,7 @@ export interface IntakeResult {
   gaps: GapEntry[];
 }
 
-// ── Phase 2: Source ──
+// ── Source ──
 export interface TriggerSignal {
   kind: string; // e.g. 'job_posting' | 'funding' | 'campaign_launch' | 'leadership_change'
   detail: string;
@@ -258,7 +258,7 @@ export interface CandidatePool {
   keyInsights: KeyInsightBucket[];
 }
 
-// ── Phase 3: Qualify ──
+// ── Qualify ──
 export interface ScoreBreakdown {
   icpFit: number;
   signalStrength: number;
@@ -323,7 +323,7 @@ export interface PriorTouch {
   body: string;
 }
 
-// ── Phase 4: Enrich (gated) ──
+// ── Enrich (gated) ──
 export interface EnrichResult {
   /** fullName rides along from the SAME people/match call that revealed the email (integrations/apollo's
    *  enrichEmail) — null when Apollo matched an address but returned no name. Lets a caller (stage.ts,
@@ -333,7 +333,7 @@ export interface EnrichResult {
   creditsSpentTotal: number;
 }
 
-// ── Phase 5: Draft ──
+// ── Draft ──
 export interface Draft {
   apolloContactId: string;
   channel: Channel;
@@ -356,7 +356,7 @@ export interface DraftPackage {
   drafts: Draft[]; // email → 2 A/B variants; social → 1
 }
 
-// ── Phase 6: QA ──
+// ── QA ──
 export interface QaFlag {
   draft: Draft;
   reason: string;
@@ -371,7 +371,7 @@ export interface QaResult {
   summary: string;
 }
 
-// ── Phase 6.5: PM Review (sign-off gate) ──
+// ── PM Review (sign-off gate) ──
 export interface ReviewedLead {
   lead: QualifiedLead;
   drafts: Draft[];
@@ -382,7 +382,7 @@ export interface ReviewedLead {
   pmConcerns: string[];
 }
 
-// ── Phase 7: Stage ──
+// ── Stage ──
 export interface StagedEmail {
   apolloContactId: string;
   subject: string;
@@ -454,7 +454,7 @@ export interface StageResult {
   gaps: GapEntry[];
 }
 
-// ── Phase 8: Brief ──
+// ── Brief ──
 export interface BriefOpportunity {
   company: string;
   contact: string;

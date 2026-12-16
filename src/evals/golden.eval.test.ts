@@ -107,7 +107,7 @@ const GOLDEN_POOL = makeCandidatePool([
   makeCandidateContact({
     apolloContactId: 'eval_no_fit',
     accountRef: 'acct_nofit',
-    companyName: 'Pinecrest Dental Group',
+    companyName: 'Quillbrook Family Dental',
     firstName: 'Gene',
     maskedLastName: 'T.',
     title: 'Practice Manager',
@@ -518,8 +518,8 @@ describe.runIf(RUN)('EVAL: Drafter obeys a BINDING adoptedStrategy directive (1 
           id: strategyId('R', adoptedRecommendation),
           recommendation: adoptedRecommendation,
           supportingData:
-            'June 2026: three funding-led opens drew "this is old news" replies; problem-led opens on the ' +
-            'same accounts booked meetings.',
+            'Synthetic: funding-led opens drew "old news" replies; problem-led opens on the same accounts ' +
+            'booked meetings.',
           adoptedAt: '2026-06-18T00:00:00.000Z',
           ticket: 'GTM-STRAT-1',
         },
@@ -603,8 +603,8 @@ describe.runIf(RUN)('EVAL: QA enforces a BINDING adoptedStrategy directive (1 re
           id: strategyId('R', directiveRecommendation),
           recommendation: directiveRecommendation,
           supportingData:
-            'May 2026: two follower-count opens drew corrections ("we are at 61K now") and zero meetings; ' +
-            'activity-anchored opens on the same accounts booked two.',
+            'Synthetic: follower-count opens drew corrections and no meetings; activity-anchored opens on ' +
+            'the same accounts booked meetings.',
           adoptedAt: '2026-06-18T00:00:00.000Z',
           ticket: 'GTM-STRAT-2',
         },

@@ -7,8 +7,9 @@ credit ledger. The backend connects with `SUPABASE_URL` and `SUPABASE_SERVICE_RO
 ## Migrations
 
 `migrations/` holds forward-only SQL files, numbered `0001` to `0026`. Apply them **in filename order**
-to an empty project. Each file is written to be safe to re-run (`IF NOT EXISTS`, `create or replace`,
-guarded constraints), so applying one twice does nothing.
+to an empty project, **once each**. They are not all safe to re-run: for example, `0022` recreates two
+functions from `0008` with a different return type, so applying `0008` again afterwards fails.
+`npm run setup:db` records each file it applies in `gtm_meta.schema_migrations` and skips it next time.
 
 | Files | What they set up |
 |---|---|
@@ -34,10 +35,15 @@ npm run setup:db                # apply the pending ones, in order
 ```
 
 It records applied migrations in `gtm_meta.schema_migrations`, so running it again applies only new files.
-`npm run setup:db -- --print` prints every migration as one script instead.
+`npm run setup:db -- --print` prints every migration as one script instead. The script also creates
+`gtm_meta.schema_migrations` and records each migration in it, so a later `npm run setup:db` skips them.
 
-**SQL editor.** Open the project's SQL editor and run each file in order, or paste the output of
-`npm run setup:db -- --print` and run it once.
+**SQL editor.** Open the project's SQL editor and paste the output of `npm run setup:db -- --print`,
+then run it once. You can also run each file in order by hand.
+
+Running the files by hand (in the SQL editor, or with the `psql` loop or the Supabase CLI below) does
+not record them in `gtm_meta.schema_migrations`, so a later `npm run setup:db` would try to apply them
+again and fail. If you start that way, keep applying new migrations the same way.
 
 **psql.** Use the same connection string directly:
 

@@ -431,8 +431,8 @@ export async function listLabeledIssues(teamId: string, label: string, first = 5
  *  unverified GraphQL argument that could not be exercised live, the caller (
  *  processPmReviewQueue) DEFERS instead: it skips any card whose comments array hits this same 30-count
  *  page size (PM_REVIEW_COMMENT_PAGE) as a possible-truncation signal, at zero cost (the recency latches
- *  make "retry next hour" free). Revisit if Linear's schema confirms a reverse-pagination or orderBy arg
- *  on this field. */
+ *  make "retry next hour" free). Linear documents no reverse-pagination or orderBy argument for this
+ *  field, so deferring is the safe choice. */
 export async function listIssuesInState(teamId: string, stateName: string, first = 100): Promise<LabeledIssue[]> {
   const out: LabeledIssue[] = [];
   let after: string | null = null;

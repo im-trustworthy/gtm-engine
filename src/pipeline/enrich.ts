@@ -1,4 +1,4 @@
-// Phase 4 — Enrich (gated, PM-owned, no subagent; every spend goes through the credit budget).
+// Nightly step: Enrich (gated, PM-owned, no subagent; every spend goes through the credit budget).
 //
 // For A-tier leads that need an email, route every spend through the credit gate. Default budget
 // is 0 ⇒ nothing is enriched, everything is queued for the operator's morning approval, ZERO

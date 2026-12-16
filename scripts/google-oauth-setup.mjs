@@ -22,6 +22,7 @@
 
 import http from 'node:http';
 import { exec } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 
 const CLIENT_ID = process.env.GOOGLE_OAUTH_CLIENT_ID;
 const CLIENT_SECRET = process.env.GOOGLE_OAUTH_CLIENT_SECRET;
@@ -35,7 +36,10 @@ if (!CLIENT_ID || !CLIENT_SECRET) {
 }
 
 const PORT = 53682;
-const REDIRECT = `http://localhost:${PORT}`;
+// Loopback only: the callback server listens on 127.0.0.1, so nothing else on the network can reach it.
+const REDIRECT = `http://127.0.0.1:${PORT}`;
+// `state` ties the callback to this run, so a redirect this script did not start is refused.
+const STATE = randomBytes(24).toString('base64url');
 const SCOPES = [
   'https://www.googleapis.com/auth/gmail.modify',
   'https://www.googleapis.com/auth/spreadsheets',
@@ -51,12 +55,19 @@ const authUrl =
     scope: SCOPES,
     access_type: 'offline',
     prompt: 'consent',
+    state: STATE,
   }).toString();
 
 const server = http.createServer(async (req, res) => {
-  const code = new URL(req.url, REDIRECT).searchParams.get('code');
+  const params = new URL(req.url, REDIRECT).searchParams;
+  const code = params.get('code');
   if (!code) {
     res.end('Waiting for Google redirect…');
+    return;
+  }
+  if (params.get('state') !== STATE) {
+    res.statusCode = 400;
+    res.end('This response does not belong to this sign-in. Run the script again.');
     return;
   }
   try {
@@ -93,7 +104,7 @@ const server = http.createServer(async (req, res) => {
 // The command that opens a URL in the default browser on this platform.
 const opener = process.platform === 'darwin' ? 'open' : process.platform === 'win32' ? 'start ""' : 'xdg-open';
 
-server.listen(PORT, () => {
+server.listen(PORT, '127.0.0.1', () => {
   console.log('Opening the Google consent page in your browser.');
   console.log('If it does not open, paste this URL manually:\n\n' + authUrl + '\n');
   exec(`${opener} "${authUrl}"`, () => {}); // a missing opener is fine: the URL is printed above

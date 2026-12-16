@@ -66,10 +66,10 @@ describe('classifyQaHold — derive the board bucket from QA flags', () => {
   });
   it('lapsed / expired / final-term standing relationships → stale-trigger (signal-currency holds route correctly)', () => {
     expect(classifyQaHold([{ reason: 'the Kestrel Pay partnership is in its final term, not renewed' }])).toBe('stale-trigger');
-    expect(classifyQaHold([{ reason: 'this sponsorship has lapsed / is no longer active' }])).toBe('stale-trigger');
+    expect(classifyQaHold([{ reason: 'this partnership has lapsed / is no longer active' }])).toBe('stale-trigger');
     expect(classifyQaHold([{ reason: 'cited deal expired; non-renewed' }])).toBe('stale-trigger');
     // verb forms the signal-currency prompts emit must route to stale-trigger, not qa-fail
-    expect(classifyQaHold([{ reason: 'the sponsorship is expiring this summer' }])).toBe('stale-trigger');
+    expect(classifyQaHold([{ reason: 'the contract is expiring this summer' }])).toBe('stale-trigger');
     expect(classifyQaHold([{ reason: 'the relationship is lapsing and no longer forward-active' }])).toBe('stale-trigger');
     expect(classifyQaHold([{ reason: 'failed the signal currency check' }])).toBe('stale-trigger');
   });
@@ -546,5 +546,23 @@ describe('Coordinator — updateTicketTitle / getComments (reveal visibility)', 
     await coord.init();
     expect(await coord.getComments('iss_1')).toEqual([]);
     expect(coord.gaps.some((g) => /getComments failed/.test(g.message))).toBe(true);
+  });
+});
+
+describe('Coordinator — Linear is configured only with a key and a team id', () => {
+  const saved = process.env.LINEAR_API_KEY;
+  afterEach(() => {
+    if (saved === undefined) delete process.env.LINEAR_API_KEY;
+    else process.env.LINEAR_API_KEY = saved;
+  });
+
+  it.each([
+    ['a team id', 'team_test', true],
+    ['a blank team id', '', false],
+    ['a whitespace team id', '   ', false],
+    ['the old placeholder', '<your-linear-team-uuid>', false],
+  ])('with a key and %s', (_label, teamId, enabled) => {
+    process.env.LINEAR_API_KEY = 'test-key';
+    expect(new Coordinator({ ...loadConfig(), linearTeamId: teamId }).isEnabled).toBe(enabled);
   });
 });

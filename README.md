@@ -39,8 +39,9 @@ A nightly run:
 3. **Filter.** Drops anyone already contacted, suppressed, in flight, or marked do-not-contact.
 4. **Qualify.** The AE agent scores each candidate on the rubric in `profile/scoring.json` and assigns
    tier A, B, C or D. Segments can set a minimum company size.
-5. **Enrich.** Reveals work emails for A-tier email leads, within the credit budget. In Phase A this
-   step only queues reveals for your approval.
+5. **Enrich.** Reveals work emails for A-tier email leads, within the credit budget. In Phase A, and
+   in any phase while `GTM_ENRICHMENT_BUDGET_CREDITS` is 0 (the default), this step only queues
+   reveals for your approval.
 6. **Draft.** The Drafter writes LinkedIn and X messages for each lead, plus an email in two variants
    for A-tier leads, in your voice. Each touch is built around one hook from `profile/hooks.json` and
    one proof point from `profile/company.md`.
@@ -116,7 +117,8 @@ Gmail drafts and spends no Apollo credits.
    ```
 
    `npm run setup:db -- --print` prints the migrations as one script instead, to paste into the
-   Supabase SQL editor.
+   Supabase SQL editor and run once. The script also creates `gtm_meta.schema_migrations` and records
+   each migration in it, so a later `npm run setup:db` skips them and applies only newer files.
 
 4. **Linear.** Create a team for the engine and a personal API key (in Linear's settings, under API).
    Put the key in `LINEAR_API_KEY`, then run `npm run setup:linear`. The first time, it lists
@@ -132,27 +134,35 @@ Gmail drafts and spends no Apollo credits.
    ```
 
    Tickets appear on the board as leads move through the pipeline, and the brief lands in the
-   **Daily Brief** column. A full run takes a while; most of the time goes to drafting and QA.
+   **Daily Brief** column. A full run takes a while; most of the time goes to drafting and QA. On a
+   Saturday or Sunday in `GTM_TIMEZONE`, `npm run run` prints "Full nightly skipped" and does nothing;
+   use `npm run run -- --endpoint` to start a full run on any day, or `npm run run -- --reconcile-only`
+   for the board pickup alone (intake and the sweeps).
 
 ### Moving past Phase A
 
 | Phase | What changes |
 | --- | --- |
 | **A** (default) | Dry run. No Gmail drafts, no Apollo credits. Reveals are queued for your approval. |
-| **B** | Approving a lead creates its email as a Gmail draft. Set `GTM_OPERATOR_NAME` and `GTM_REVIEW_EMAIL` and connect Google first. Credit budgets apply. |
+| **B** | Approving a lead creates its email as a Gmail draft. Set `GTM_OPERATOR_NAME` (it signs the drafts) and `GTM_REVIEW_EMAIL`, and connect Google first. Credit budgets apply. Phase B reveals emails only in the nightly run, so new email leads get drafts only when `GTM_ENRICHMENT_BUDGET_CREDITS` is above 0 (it spends within `GTM_APOLLO_RUN_CREDIT_BUDGET`). With the default of 0, approving a lead whose email was never revealed creates no draft, and the approvals log says why; Phase C reveals it on approval instead. |
 | **C** | Approving a lead with no known email reveals one on demand. `GTM_EAGER_REVEAL=true` reveals emails during the nightly run, within `GTM_EAGER_REVEAL_RUN_BUDGET`. |
 
 No phase sends email. Set the phase with `GTM_ROLLOUT_PHASE`.
 
-To connect Google, create an OAuth client (type: Desktop app) in Google Cloud, enable the Gmail API,
-and put the client id and secret in `.env`. Then get a refresh token:
+To connect Google, configure the OAuth consent screen in Google Cloud and add the operator's Google
+account as a test user. While an External app is in "Testing" status, Google refresh tokens expire
+after 7 days, so either publish the app (it can stay unverified for personal use) or use an Internal
+app in a Google Workspace organization. Then create an OAuth client (type: Desktop app), enable the
+Gmail API, and put the client id and secret in `.env`. Get a refresh token, signing in as the mailbox
+the drafts should land in:
 
 ```bash
 node --env-file=.env scripts/google-oauth-setup.mjs
 ```
 
-Put the refresh token it prints into `.env`. `npm run gmail-smoke` then creates one test draft in your
-inbox and sends nothing.
+Put the refresh token it prints into `.env`, and set `GTM_REVIEW_EMAIL` to the address you signed in
+with: Gmail drafts are created in, and replies are read from, the account that granted the token.
+`npm run gmail-smoke` then creates one test draft addressed to `GTM_REVIEW_EMAIL` and sends nothing.
 
 ## Commands
 
@@ -161,7 +171,7 @@ inbox and sends nothing.
 | `npm run check` | Validates credentials, the profile, the config and the prompts. Makes no network or agent call. |
 | `npm run setup:db` | Applies pending database migrations (`--dry-run` lists them, `--print` prints them). |
 | `npm run setup:linear` | Creates the board's columns and labels (`--dry-run` lists them, `--teams` lists your teams). |
-| `npm run run` | The nightly pipeline. |
+| `npm run run` | The nightly pipeline (`--reconcile-only` runs only the board pickup). |
 | `npm run approvals` | Reads your approve and hold gestures and, from Phase B, stages the Gmail drafts. |
 | `npm run followups` | Drafts the next due follow-up in each active sequence (`--dry-run`, `--limit N`). |
 | `npm run requests` | Answers tickets labelled `request`. |
@@ -185,16 +195,19 @@ nothing. Text after `approve + edits:` is kept as a note.
 | --- | --- | --- |
 | Approve a lead | `approved` | `approve`, `approved`, `lgtm`, `ship it` |
 | Hold a lead | `hold` | `hold`, `skip`, `decline`, `pass` |
-| Record a positive reply | | `positive`, `interested` |
-| Record a meeting | | `meeting`, `booked`, `demo` |
+| Record a positive reply | `positive` | `positive`, `interested` |
+| Record a meeting | `meeting` | `meeting`, `booked`, `demo` |
 | Say you sent the LinkedIn message | `linkedin-sent` | `linkedin-sent`, `linkedin sent` |
 | Close a finished sequence for good | `disp-close` | `close`, `cancel`, `disp-close` |
 | Park it and re-qualify later | `disp-timeout` | `timeout`, `nurture`, `disp-timeout 90d` |
 | Try another contact at the account | `disp-multithread` | `multi-thread`, `recycle`, `disp-multithread` |
-| Adopt a strategy from the brief | | `adopt <id>`, `unadopt <id>` |
+| Adopt a strategy from the brief | `request`, on the brief ticket | `adopt <id>`, `unadopt <id>` |
 | Ask the agents for something | `request` | Write the ask in plain English |
 | Give the SDRs leads to check | `intake` | Title the ticket "Signal report" and paste the leads into its description |
 | Start a run now (webhook service) | `run-now` | |
+
+`npm run setup:linear` creates every label above except `positive` and `meeting`; add those two in
+Linear once if you want to use them as labels.
 
 The engine adds its own labels to explain where a ticket stands:
 
@@ -205,9 +218,9 @@ The engine adds its own labels to explain where a ticket stands:
 | `awaiting-send` | A touch was staged but no send was seen within the grace period (48 hours by default) |
 | `follow-up-held` | A due follow-up could not be staged; the ticket says why and it retries next run |
 | `sequence-done` | Every touch was sent and nobody replied |
-| `needs-disposition` | The sequence ended with no reply. Choose close, timeout or multi-thread; after 7 days with no choice it is parked as a timeout |
+| `needs-disposition` | The sequence ended with no reply. Choose close, timeout or multi-thread; after 7 days with no choice the PM's recommendation is applied (timeout for tier A to C, close otherwise) |
 | `timeout` | Parked until its re-engage date |
-| `bounced` | An email bounced; the sequence stopped until you fix the address or close the lead |
+| `bounced` | An email bounced and the sequence stopped. Staging stays held for that contact; close the lead with `hold` |
 | `no-draft`, `qa-fail`, `hallucination`, `unsupported-claim`, `stale-trigger`, `pm-hold` | Why a ticket was held |
 | `email`, `linkedin`, `x` | Which channels the lead has drafts for |
 
@@ -219,13 +232,17 @@ Approved, Staged, In Sequence, then Replied, Timeout, Held, Trash, Canceled or D
 Copy `profile/` to a new folder, point `GTM_PROFILE_DIR` at it, and replace the example content. Run
 `npm run check` after each change; it names any file that fails to load or validate.
 
+For a Docker or Render deploy, the simplest path is to edit the files in `profile/` in your fork:
+`deploy/Dockerfile` copies only `profile/` into the image, so a separate folder needs its own `COPY`
+line there and `GTM_PROFILE_DIR` pointing at it.
+
 | File | What goes in it |
 | --- | --- |
-| `company.md` | Front matter with `name` and `website`, then what you sell, who buys it, and your proof bank: customer results, numbers and case studies. **This is the only place agents may take facts about you from.** A claim that is not here cannot appear in a draft, and QA rejects drafts that try. |
-| `audiences.md` | One section per buyer type: their pains, the language they use, what they care about. A figure in one audience's section may be cited only to that audience. |
+| `company.md` | Front matter with `name` (required; prompts call the seller by it) and an optional `website` (informational; the code does not read it), then what you sell, who buys it, and your proof bank: customer results, numbers and case studies. **This is the only place agents may take facts about you from.** A claim that is not here cannot appear in a draft, and QA rejects drafts that try. |
+| `audiences.md` | One section per buyer type: their pains, the language they use, what they care about. It may hold figures about an audience; a figure in one audience's section may be cited only to that audience. The example holds none. |
 | `voice.md` | How your outreach should sound: tone, length, words to avoid, sample openings. Style only; facts belong in `company.md`. |
-| `sourcing.json` | Shared Apollo filters (titles, seniorities, locations, company sizes, domains to exclude) and the segments. Each segment has a `key`, a `label`, a `focus` brief for its SDR, `industries`, a `targetCount`, and optionally a `sizeFloor` that deprioritises smaller companies. |
-| `scoring.json` | The rubric: each dimension has a `weight`, a `label` and a `guide` for the AE. Weights must add up to 100. |
+| `sourcing.json` | `apollo`: the shared People Search filters (`personTitles`, `personSeniorities`, `personLocations`, `organizationLocations`, `employeeRanges`, `keywordTags`, `excludeTitles`, `excludeDomains`). The SDRs start from these and are told to skip excluded titles and domains; `excludeDomains` is also enforced in code. `qualifiedPerSegment` (default 15) is how many qualified leads each segment keeps per run; `GTM_QUALIFIED_PER_SEGMENT` overrides it. `segments`: each has a `key`, a `label`, a `focus` brief for its SDR, `industries`, a `targetCount`, optionally `useAudiencesDoc` (default true; false keeps `audiences.md` from that segment's SDR and AE), and optionally a `sizeFloor` that deprioritises smaller companies. |
+| `scoring.json` | The rubric. `dimensions` has five fixed keys (`icpFit`, `signalStrength`, `timing`, `reachability`, `strategicValue`), each with a `weight`, a `label` and a `guide` for the AE; weights must add up to 100. `tiers` (required) sets the lowest score for `A`, `B` and `C`, with A > B > C; anything below C is tier D. Optional `minScoreToPursue` is the lowest score that is pursued; it defaults to the B floor and must not be below the C floor. |
 | `hooks.json` | The angles a draft can open with, each with an `id`, a `label` and when to `use` it. A `novel-angle` fallback is added automatically. |
 
 A few rules of thumb:

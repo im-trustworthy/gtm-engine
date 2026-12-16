@@ -81,8 +81,9 @@ services:
   # Weekend reconcile: board pickup only. On Saturday and Sunday this lighter run does intake reconciliation
   # (detect the operator's sends, which start or re-anchor follow-up sequences and move cards to In Sequence,
   # and prospects' replies, which stop sequences and move cards to Replied), the awaiting-send sweep and the
-  # exhaustion sweeps. `--reconcile-only` stops right after: no sourcing, no brief, no Apollo spend. It runs
-  # twice a day so weekend activity shows on the board the same day.
+  # exhaustion sweeps (flag exhausted sequences, and apply the default disposition once its grace days pass).
+  # `--reconcile-only` stops right after: no sourcing, no brief, no Apollo spend. It runs twice a day so
+  # weekend activity shows on the board the same day.
   - type: cron
     name: gtm-reconcile
     runtime: docker
@@ -99,14 +100,15 @@ services:
 
   # Follow-ups: the sequence scheduler. For each active sequence whose cadence clock is due, it drafts the
   # next touch with a hook the contact has not seen, QAs it, stages it as a Gmail draft in the first touch's
-  # thread (phase B/C), and puts the draft on the Linear card. It runs after gtm-nightly so the email cap
-  # reflects the night's new drafts, and before gtm-approvals so due follow-ups get first claim on the cap.
+  # thread (phase B/C), and puts the draft on the Linear card. It runs at a fixed time and does not wait for
+  # gtm-nightly, which may still be running at 07:00 (a run can take up to GTM_MAX_RUN_MINUTES, 180 by
+  # default). It runs before gtm-approvals so due follow-ups get first claim on the email cap.
   # It does nothing until a sequence has started (the operator's first send, detected by intake).
   - type: cron
     name: gtm-followups
     runtime: docker
     dockerfilePath: ./deploy/Dockerfile
-    schedule: "0 7 * * 1-5"            # 07:00 UTC weekdays: after gtm-nightly, before gtm-approvals
+    schedule: "0 7 * * 1-5"            # 07:00 UTC weekdays, before gtm-approvals; does not wait for gtm-nightly
     dockerCommand: ./with-heartbeat.sh node dist/followups.js
     plan: standard                     # 2 GB: drafts up to GTM_PIPELINE_CONCURRENCY follow-ups at once
     envVars:
@@ -118,6 +120,9 @@ services:
 
   # Apollo calibration, every two weeks. The cron fires weekly with --scheduled and calibrate.ts skips odd
   # ISO weeks. It writes a PENDING playbook version that the operator approves (`npm run calibrate -- --approve N`).
+  # A live pass spends at most GTM_CALIBRATION_CREDITS or GTM_APOLLO_RUN_CREDIT_BUDGET, whichever is lower, and the
+  # run budget is 0 in Phase A. This service sets no GTM_ROLLOUT_PHASE, so it runs in Phase A and spends nothing
+  # until you add GTM_ROLLOUT_PHASE B or C to it.
   - type: cron
     name: gtm-calibrate
     runtime: docker

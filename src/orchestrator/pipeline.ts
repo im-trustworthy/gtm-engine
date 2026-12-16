@@ -391,7 +391,7 @@ export async function runPipeline(config: Config, opts: PipelineOptions): Promis
   }
 
   const mc = defaultModelChoice();
-  process.stderr.write(`\nGTM Engine pipeline — Phase ${config.rolloutPhase} dry-run — trigger: ${opts.triggerSource}\n`);
+  process.stderr.write(`\nGTM Engine pipeline — Phase ${config.rolloutPhase}${config.rolloutPhase === 'A' ? ' (dry run)' : ''} — trigger: ${opts.triggerSource}\n`);
   process.stderr.write(`Agents: ${mc.model} (effort: ${mc.effort}, auth: ${authMode})\n`);
   process.stderr.write('Live agent calls can take a few minutes; dots (·) show each agent turn.\n\n');
 
@@ -410,7 +410,7 @@ export async function runPipeline(config: Config, opts: PipelineOptions): Promis
     nowIso,
     learnings: null,
     apolloPlaybook: null,
-    salesRoundupTranscripts: null,
+    meetingTranscripts: null,
     recentMemory: [],
     hookPerformance: [],
     conversionByTier: [],
@@ -581,7 +581,7 @@ async function executePhases(ctx: RunContext, config: Config, coordinator: Coord
   const emptyIntake: IntakeResult = {
     learnings: null,
     apolloPlaybook: null,
-    salesRoundupTranscripts: null,
+    meetingTranscripts: null,
     hookPerformance: [],
     conversionByTier: [],
     emailBudgetRemaining: config.emailCapPerRolling7Days,
@@ -614,7 +614,7 @@ async function executePhases(ctx: RunContext, config: Config, coordinator: Coord
   const intakeResult = await safe(ctx, 'intake', () => intake(ctx, coordinator), emptyIntake);
   ctx.learnings = intakeResult.learnings;
   ctx.apolloPlaybook = intakeResult.apolloPlaybook;
-  ctx.salesRoundupTranscripts = intakeResult.salesRoundupTranscripts;
+  ctx.meetingTranscripts = intakeResult.meetingTranscripts;
   ctx.recentMemory = intakeResult.recentMemory;
   ctx.hookPerformance = intakeResult.hookPerformance;
   ctx.conversionByTier = intakeResult.conversionByTier;
@@ -679,9 +679,11 @@ async function executePhases(ctx: RunContext, config: Config, coordinator: Coord
   const sourcedPool = await safe(ctx, 'source', () => source(ctx, intakeResult), emptyPool);
 
   // 2.5 CRM-aware dedupe — drop already-engaged/suppressed candidates BEFORE spending qualify turns
-  //     (dedupe against Supabase/CRM). Degrades to no-filter on a Supabase error.
+  //     (dedupe against Supabase/CRM). Fails CLOSED: if the do-not-contact or suppression lookup fails, no
+  //     candidate goes forward this run (safe() logs the failure as a gap), so a do-not-contact or recently
+  //     contacted person can never reach drafting because the check could not run.
   const filtered = await safe(ctx, 'crm-filter', () => crmFilter(ctx, sourcedPool), {
-    pool: sourcedPool,
+    pool: { accounts: [], contacts: [], keyInsights: sourcedPool.keyInsights },
     dropped: 0,
     droppedSuppressed: 0,
     droppedDnc: 0,

@@ -770,7 +770,7 @@ export async function runFollowups(config: Config, opts: { limit?: number; dryRu
     nowIso,
     learnings,
     apolloPlaybook,
-    salesRoundupTranscripts: null, // followups don't re-qualify, so the AE never reads this here
+    meetingTranscripts: null, // followups don't re-qualify, so the AE never reads this here
     recentMemory,
     hookPerformance,
     conversionByTier: [], // qualify-only signal; the follow-up Drafter/QA never read it (no re-qualify here)

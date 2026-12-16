@@ -6,24 +6,26 @@
 //   • least-privilege tools (an in-process MCP server holding only this agent's tools)
 //   • a `submit_result` in-process tool bound to a Zod schema → reliable structured output
 //     (no parsing of prose answers)
-//   • a canUseTool callback that DENIES anything outside the allowlist or matching a forbidden
-//     SEND pattern (send/sequence/emailer_campaign) — a hard boundary even against prompt-injected
-//     agents. Apollo enrich/match are NOT in that pattern (agents may spend credits within budget);
-//     the default-deny ALLOWLIST is the real boundary — a tool is callable only if explicitly wired in
-//     tool-allowlist.ts. Credit spend is metered by the CreditAccountant, not blocked here.
-//   • permissionMode 'default' (canUseTool stays active — never bypassPermissions)
+//   • a PreToolUse hook (toolGuardHook) that DENIES any tool outside the allowlist, any name matching the
+//     forbidden pattern in guardrails/index.ts (send, sequence, emailer campaign, purchase, mailbox,
+//     domain buying), and any WebFetch to a private-network address. Hooks run before the SDK's allow
+//     rules, so this holds for allowlisted tools too, even against a prompt-injected agent. Apollo
+//     enrich/match are NOT in that pattern (agents may spend credits within budget); a tool is callable
+//     only if it is wired in tool-allowlist.ts. Credit spend is metered by the CreditAccountant.
+//   • the same decision in canUseTool, for any tool no rule has decided
+//   • permissionMode 'default' (never bypassPermissions)
 //
 // Auth: src/agents/auth.ts picks the credential from GTM_AUTH_MODE — `api` (ANTHROPIC_API_KEY, the
 // default) or `subscription` (CLAUDE_CODE_OAUTH_TOKEN) — and hands each call an environment holding
 // exactly that one credential.
 
 import { query, createSdkMcpServer, tool } from '@anthropic-ai/claude-agent-sdk';
-import type { Options, PermissionResult, SdkMcpToolDefinition, EffortLevel } from '@anthropic-ai/claude-agent-sdk';
+import type { Options, PermissionResult, SdkMcpToolDefinition, EffortLevel, HookCallback } from '@anthropic-ai/claude-agent-sdk';
 import { z } from 'zod';
 import { AgentKey } from '../prompts/index';
 import { loadPrompt } from './prompt-loader';
 import { modelFor } from './model-policy';
-import { decideTool, isSsrfBlockedUrl } from '../guardrails/index';
+import { decideToolCall } from '../guardrails/index';
 import { resolveAuth } from './auth';
 
 const SERVER = 'gtm_pipeline';
@@ -107,6 +109,22 @@ export interface RunAgentOptions<T extends z.ZodObject<z.ZodRawShape>> {
 }
 
 /**
+ * The PreToolUse hook that enforces guardrails/decideToolCall on every tool call. Hooks run before the
+ * SDK's allow rules, so a send-shaped or non-allowlisted tool, or a WebFetch to a private address, is denied
+ * even when its name is in `allowedTools`. An allowed call returns no decision and proceeds normally.
+ */
+export function toolGuardHook(allow: ReadonlySet<string>, deny: ReadonlySet<string>): HookCallback {
+  return async (input) => {
+    if (input.hook_event_name !== 'PreToolUse') return {};
+    const decision = decideToolCall(input.tool_name, input.tool_input, allow, deny);
+    if (decision.behavior === 'allow') return {};
+    return {
+      hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: decision.message },
+    };
+  };
+}
+
+/**
  * Invoke one worker agent and return its validated structured result.
  * Throws if the agent errors or never submits a result.
  */
@@ -130,16 +148,13 @@ export async function runAgent<T extends z.ZodObject<z.ZodRawShape>>(opts: RunAg
   const allow = new Set<string>([SUBMIT_TOOL, ...(opts.allowedToolNames ?? [])]);
   const deny = new Set<string>(opts.disallowedToolNames ?? []);
 
-  // Decision logic lives in guardrails/decideTool (unit-tested without the Agent SDK); enforced here. Plus
-  // an SSRF guard: even an allowlisted WebFetch may not target an internal/metadata URL — a
-  // prompt-injected agent fed untrusted text could otherwise be steered to read instance credentials.
-  const canUseTool: NonNullable<Options['canUseTool']> = async (name, input): Promise<PermissionResult> => {
-    const decision = decideTool(name, allow, deny);
-    if (decision.behavior === 'allow' && name === 'WebFetch' && isSsrfBlockedUrl((input as { url?: unknown })?.url)) {
-      return { behavior: 'deny', message: 'SSRF guard: WebFetch to an internal/unsupported URL is blocked' };
-    }
-    return decision;
-  };
+  // The decision lives in guardrails/decideToolCall (unit-tested without the Agent SDK): the tool deny rule,
+  // least privilege, and the private-network check on WebFetch. The SDK auto-approves every name in
+  // `allowedTools` without calling canUseTool, so the PreToolUse hook is what enforces it on every call;
+  // canUseTool repeats it for any tool no rule has decided.
+  const guardHook = toolGuardHook(allow, deny);
+  const canUseTool: NonNullable<Options['canUseTool']> = async (name, input): Promise<PermissionResult> =>
+    decideToolCall(name, input, allow, deny);
 
   // The exact tools available to this agent, in human-readable form (strip the mcp prefix).
   const short = (n: string): string => n.replace(/^mcp__.+?__/, '');
@@ -183,6 +198,7 @@ export async function runAgent<T extends z.ZodObject<z.ZodRawShape>>(opts: RunAg
     allowedTools: [...allow],
     disallowedTools: [...deny],
     canUseTool,
+    hooks: { PreToolUse: [{ hooks: [guardHook] }] },
     permissionMode: 'default',
     settingSources: [],
     ...(opts.maxTurns ? { maxTurns: opts.maxTurns } : {}),

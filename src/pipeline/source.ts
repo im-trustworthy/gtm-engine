@@ -1,4 +1,4 @@
-// Phase 2 — Source.
+// Nightly step: Source.
 //
 // One SDR agent per segment in the profile's sourcing.json runs concurrently, each with its own brief,
 // industries and target count; their pools are then merged. Segments fail independently: one empty or

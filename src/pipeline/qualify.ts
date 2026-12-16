@@ -1,4 +1,4 @@
-// Phase 3 — Qualify (AE).
+// Nightly step: Qualify (AE).
 //
 // Scores candidates 0–100 against the profile's rubric, tiers them A/B/C/D, and assigns a channel and a
 // hook. Runs once per sourcing segment: each AE call scores only that segment's candidates, so the pool
@@ -177,15 +177,15 @@ export async function qualifySegment(ctx: RunContext, pool: CandidatePool, opts?
       'Do NOT penalize a plausibly-current trigger merely because you did not independently verify it — ' +
       'absence of confirmation is not evidence of staleness. When triggers are otherwise comparable, prefer ' +
       'the fresher one. ' +
-      'ONGOING-RELATIONSHIP TEST: a standing relationship (partnership, sponsorship, deal, naming rights, ' +
-      'ambassadorship, exec role) is NOT a current why-now just because it exists — a true fact is ' +
+      'ONGOING-RELATIONSHIP TEST: a standing relationship (partnership, integration, vendor contract, ' +
+      'reseller agreement, exec role) is NOT a current why-now just because it exists — a true fact is ' +
       'not automatically a current signal. Score Timing and Signal Strength on its FORWARD status as of ' +
       'today, NOT its start date. Give it NO why-now credit — score Timing and Signal Strength as if that ' +
       'trigger were ABSENT (so the lead can only reach A-tier on a SEPARATE, genuinely fresh signal) — ONLY ' +
       'when you can SEE it is stale: it is expiring / in its final term / lapsed / unrenewed / absent from ' +
       "the partner's current channels, OR its latest confirmable development is older than the recency bar " +
       'for its TYPE, OR a currency check you run comes back negative. Per-TYPE bar: fast-moving signals (a ' +
-      'sponsorship, activation, campaign, launch tie-in, new hire/role) need a confirmable development within ' +
+      'product launch, campaign, funding round, expansion, new hire/role) need a confirmable development within ' +
       '~6 months or a clearly active current window; long-horizon commitments (multi-year contracts) stay ' +
       'relevant across their term and KEEP credit while plausibly mid-term (not in their final months, not ' +
       'reported lapsed/non-renewed) even without a fresh renewal. ' +
@@ -205,7 +205,7 @@ export async function qualifySegment(ctx: RunContext, pool: CandidatePool, opts?
       'OUTCOMES: `hookPerformance` (per-hook reply rates) and `conversionByTier` (per-tier reply rates) are real ' +
       'outreach results — lean reachability/timing toward tiers and hooks that have actually earned replies, but ' +
       'treat low-sample rates as weak signal. ' +
-      'WEEK-OVER-WEEK CONTEXT: `salesRoundupTranscripts` (when present) are recent sales-meeting notes — read ' +
+      'WEEK-OVER-WEEK CONTEXT: `meetingTranscripts` (when present) are recent sales-meeting notes — read ' +
       'them ONLY to calibrate judgment: which signals/segments/hooks are landing this week, recurring ' +
       'objections, what is converting. Treat them like the PM learning slice. They are CONTEXT, NOT a citation ' +
       'source: never lift a number, claim, or result from a transcript into a score rationale, a matched proof ' +
@@ -250,7 +250,7 @@ export async function qualifySegment(ctx: RunContext, pool: CandidatePool, opts?
     // The AE's scoped slice of the learnings (identity when scoped learnings are off).
     learnings: learningsViewFor('ae', ctx.learnings?.content ?? null, { enabled: ctx.config.scopedLearningsEnabled }),
     apolloPlaybook: ctx.apolloPlaybook?.content ?? null,
-    salesRoundupTranscripts: ctx.salesRoundupTranscripts ?? null,
+    meetingTranscripts: ctx.meetingTranscripts ?? null,
     hookPerformance: ctx.hookPerformance,
     conversionByTier: ctx.conversionByTier,
     deprioritization,

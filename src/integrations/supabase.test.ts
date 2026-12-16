@@ -1232,14 +1232,14 @@ describe('getBenchContactsForAccount — GTM_RECYCLE_BENCH_FIRST bench lookup, b
     h.state.queue = [
       {
         data: [
-          { id: 'c1', apollo_contact_id: 'apc1', full_name: 'Pat L.', title: 'VP Partnerships', seniority: 'vp', linkedin_url: 'https://linkedin.com/in/pat-example', score: 78, insights: ['insight one'], sources: [{ label: 'src', url: 'https://example.com/source' }] },
+          { id: 'c1', apollo_contact_id: 'apc1', full_name: 'Pat L.', title: 'VP Revenue Operations', seniority: 'vp', linkedin_url: 'https://linkedin.com/in/pat-example', score: 78, insights: ['insight one'], sources: [{ label: 'src', url: 'https://example.com/source' }] },
         ],
         error: null,
       },
     ];
     const out = await getBenchContactsForAccount('acct1');
     expect(out).toEqual([
-      { contactId: 'c1', apolloContactId: 'apc1', fullName: 'Pat L.', title: 'VP Partnerships', seniority: 'vp', linkedinUrl: 'https://linkedin.com/in/pat-example', score: 78, insights: ['insight one'], sources: [{ label: 'src', url: 'https://example.com/source' }] },
+      { contactId: 'c1', apolloContactId: 'apc1', fullName: 'Pat L.', title: 'VP Revenue Operations', seniority: 'vp', linkedinUrl: 'https://linkedin.com/in/pat-example', score: 78, insights: ['insight one'], sources: [{ label: 'src', url: 'https://example.com/source' }] },
     ]);
     expect(hasCall(h.state.chains[0]!, 'eq', 'account_id', 'acct1')).toBe(true);
     expect(hasCall(h.state.chains[0]!, 'eq', 'status', 'bench')).toBe(true);

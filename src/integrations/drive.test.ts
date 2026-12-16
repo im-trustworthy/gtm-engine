@@ -12,7 +12,7 @@ vi.mock('./google-auth', () => ({ googleFetch: vi.fn(), getGoogleAccessToken: vi
 vi.mock('./http', () => ({ resilientFetch: vi.fn() }));
 
 import * as drive from './drive';
-import { searchDocsByTitle, exportDocAsText, loadSalesRoundupContext, parseDriveFileId, readDriveLinkAsText, UnsupportedDriveType } from './drive';
+import { searchDocsByTitle, exportDocAsText, loadMeetingTranscripts, parseDriveFileId, readDriveLinkAsText, UnsupportedDriveType } from './drive';
 import { googleFetch, getGoogleAccessToken } from './google-auth';
 import { resilientFetch } from './http';
 import { GoogleNotConfigured } from './gmail';
@@ -53,7 +53,7 @@ describe('drive.ts structural read-only contract', () => {
     const keys = Object.keys(drive);
     expect(keys).toContain('searchDocsByTitle');
     expect(keys).toContain('exportDocAsText');
-    expect(keys).toContain('loadSalesRoundupContext');
+    expect(keys).toContain('loadMeetingTranscripts');
     expect(keys.filter((k) => /write|create|delete|update|send|insert|trash|remove|patch|mutate|move|put|post|copy/i.test(k))).toEqual([]);
   });
 });
@@ -124,20 +124,20 @@ describe('readDriveLinkAsText dispatch', () => {
 describe('searchDocsByTitle', () => {
   it('AND-s both title phrases + Doc mimeType + trashed=false, orders newest-first, reads idempotently', async () => {
     mockGoogleFetch.mockResolvedValue({
-      files: [{ id: 'd1', name: 'Weekly Sales Roundup - 6/25 - Notes by Gemini', mimeType: DOC, modifiedTime: '2026-06-25T00:00:00Z' }],
+      files: [{ id: 'd1', name: 'Weekly Pipeline Review - 6/25 - Notes by Gemini', mimeType: DOC, modifiedTime: '2026-06-25T00:00:00Z' }],
     });
-    const files = await searchDocsByTitle('Weekly Sales Roundup', 'Notes by Gemini', 3);
+    const files = await searchDocsByTitle('Weekly Pipeline Review', 'Notes by Gemini', 3);
     expect(files).toHaveLength(1);
     expect(mockGoogleFetch).toHaveBeenCalledTimes(1);
     const [url, , mode] = mockGoogleFetch.mock.calls[0]!;
     expect(mode).toBe('idempotent');
     const decoded = decodeURIComponent(url as string);
-    expect(decoded).toContain("name contains 'Weekly Sales Roundup'");
+    expect(decoded).toContain("name contains 'Weekly Pipeline Review'");
     expect(decoded).toContain("name contains 'Notes by Gemini'");
     expect(decoded).toContain(`mimeType = '${DOC}'`);
     expect(decoded).toContain('trashed = false');
     expect(decoded).toContain('orderBy=modifiedTime desc');
-    // shared-drive coverage — roundup docs are often owned by a teammate or a shared drive, so these flags must survive refactors.
+    // shared-drive coverage — meeting-notes docs are often owned by a teammate or a shared drive, so these flags must survive refactors.
     expect(decoded).toContain('supportsAllDrives=true');
     expect(decoded).toContain('includeItemsFromAllDrives=true');
   });
@@ -183,9 +183,9 @@ describe('exportDocAsText', () => {
   });
 });
 
-describe('loadSalesRoundupContext', () => {
+describe('loadMeetingTranscripts', () => {
   function files(n: number) {
-    return { files: Array.from({ length: n }, (_, i) => ({ id: `d${i + 1}`, name: `Roundup ${i + 1}`, mimeType: DOC, modifiedTime: `t${i + 1}` })) };
+    return { files: Array.from({ length: n }, (_, i) => ({ id: `d${i + 1}`, name: `Meeting ${i + 1}`, mimeType: DOC, modifiedTime: `t${i + 1}` })) };
   }
 
   it('exports the most-recent maxDocs, labels each with name+modifiedTime, and joins them', async () => {
@@ -194,15 +194,15 @@ describe('loadSalesRoundupContext', () => {
       .mockResolvedValueOnce(textRes('AAA'))
       .mockResolvedValueOnce(textRes('BBB'))
       .mockResolvedValueOnce(textRes('CCC'));
-    const ctx = await loadSalesRoundupContext({ phrase1: 'p1', phrase2: 'p2', maxDocs: 3, maxCharsPerDoc: 100, maxCharsTotal: 1000 });
+    const ctx = await loadMeetingTranscripts({ phrase1: 'p1', phrase2: 'p2', maxDocs: 3, maxCharsPerDoc: 100, maxCharsTotal: 1000 });
     expect(mockResilient).toHaveBeenCalledTimes(3);
-    expect(ctx).toContain('=== Roundup 1 (modified t1) ===');
+    expect(ctx).toContain('=== Meeting 1 (modified t1) ===');
     expect(ctx).toContain('AAA');
     expect(ctx).toContain('CCC');
     // newest-first order preserved — search returns modifiedTime desc; the loop must not reorder.
     expect(ctx!.indexOf('AAA')).toBeLessThan(ctx!.indexOf('BBB'));
     expect(ctx!.indexOf('BBB')).toBeLessThan(ctx!.indexOf('CCC'));
-    expect((ctx!.match(/=== Roundup/g) ?? []).length).toBe(3); // exactly 3 labeled blocks
+    expect((ctx!.match(/=== Meeting/g) ?? []).length).toBe(3); // exactly 3 labeled blocks
   });
 
   it('stops exporting once the total budget is hit — a doc past the ceiling is skipped WITHOUT an export', async () => {
@@ -212,23 +212,23 @@ describe('loadSalesRoundupContext', () => {
       .mockResolvedValueOnce(textRes('Y'.repeat(50)))
       .mockResolvedValueOnce(textRes('Z'.repeat(50)));
     // doc1 → 10 X, doc2 → 5 Y fills the 15-char budget; doc3 must be short-circuited by the top-of-loop break.
-    const ctx = await loadSalesRoundupContext({ phrase1: 'p1', phrase2: 'p2', maxDocs: 5, maxCharsPerDoc: 10, maxCharsTotal: 15 });
+    const ctx = await loadMeetingTranscripts({ phrase1: 'p1', phrase2: 'p2', maxDocs: 5, maxCharsPerDoc: 10, maxCharsTotal: 15 });
     expect(mockResilient).toHaveBeenCalledTimes(2); // broke before exporting doc3, not merely trimmed it to ''
-    expect(ctx).not.toContain('Roundup 3');
+    expect(ctx).not.toContain('Meeting 3');
     expect(ctx).not.toContain('Z');
   });
 
   it('returns null when every matched doc exports to whitespace (no empty labeled block leaks through)', async () => {
     mockGoogleFetch.mockResolvedValue(files(2));
     mockResilient.mockResolvedValueOnce(textRes('   ')).mockResolvedValueOnce(textRes(''));
-    const ctx = await loadSalesRoundupContext({ phrase1: 'p1', phrase2: 'p2', maxDocs: 5, maxCharsPerDoc: 100, maxCharsTotal: 1000 });
+    const ctx = await loadMeetingTranscripts({ phrase1: 'p1', phrase2: 'p2', maxDocs: 5, maxCharsPerDoc: 100, maxCharsTotal: 1000 });
     expect(ctx).toBeNull();
   });
 
   it('head-truncates each doc to maxCharsPerDoc and the whole context to maxCharsTotal', async () => {
     mockGoogleFetch.mockResolvedValue(files(2));
     mockResilient.mockResolvedValueOnce(textRes('X'.repeat(50))).mockResolvedValueOnce(textRes('Y'.repeat(50)));
-    const ctx = await loadSalesRoundupContext({ phrase1: 'p1', phrase2: 'p2', maxDocs: 5, maxCharsPerDoc: 10, maxCharsTotal: 15 });
+    const ctx = await loadMeetingTranscripts({ phrase1: 'p1', phrase2: 'p2', maxDocs: 5, maxCharsPerDoc: 10, maxCharsTotal: 15 });
     // doc1 → 10 X (per-doc cap); total budget 15 leaves 5 for doc2 → 5 Y.
     expect((ctx!.match(/X/g) ?? []).length).toBe(10);
     expect((ctx!.match(/Y/g) ?? []).length).toBe(5);
@@ -236,7 +236,7 @@ describe('loadSalesRoundupContext', () => {
 
   it('returns null when no transcripts match (and never exports)', async () => {
     mockGoogleFetch.mockResolvedValue({ files: [] });
-    const ctx = await loadSalesRoundupContext({ phrase1: 'p1', phrase2: 'p2', maxDocs: 3, maxCharsPerDoc: 100, maxCharsTotal: 1000 });
+    const ctx = await loadMeetingTranscripts({ phrase1: 'p1', phrase2: 'p2', maxDocs: 3, maxCharsPerDoc: 100, maxCharsTotal: 1000 });
     expect(ctx).toBeNull();
     expect(mockResilient).not.toHaveBeenCalled();
   });
@@ -244,14 +244,14 @@ describe('loadSalesRoundupContext', () => {
   it('skips a doc whose export fails but keeps the rest', async () => {
     mockGoogleFetch.mockResolvedValue(files(2));
     mockResilient.mockRejectedValueOnce(new Error('drive 500')).mockResolvedValueOnce(textRes('SECOND'));
-    const ctx = await loadSalesRoundupContext({ phrase1: 'p1', phrase2: 'p2', maxDocs: 5, maxCharsPerDoc: 100, maxCharsTotal: 1000 });
+    const ctx = await loadMeetingTranscripts({ phrase1: 'p1', phrase2: 'p2', maxDocs: 5, maxCharsPerDoc: 100, maxCharsTotal: 1000 });
     expect(ctx).toContain('SECOND');
-    expect(ctx).not.toContain('Roundup 1'); // d1 export rejected → its label absent
+    expect(ctx).not.toContain('Meeting 1'); // d1 export rejected → its label absent
   });
 
   it('returns null when the search call itself fails (best-effort, never throws)', async () => {
     mockGoogleFetch.mockRejectedValue(new Error('drive search 500'));
-    const ctx = await loadSalesRoundupContext({ phrase1: 'p1', phrase2: 'p2', maxDocs: 3, maxCharsPerDoc: 100, maxCharsTotal: 1000 });
+    const ctx = await loadMeetingTranscripts({ phrase1: 'p1', phrase2: 'p2', maxDocs: 3, maxCharsPerDoc: 100, maxCharsTotal: 1000 });
     expect(ctx).toBeNull();
   });
 
@@ -259,7 +259,7 @@ describe('loadSalesRoundupContext', () => {
     for (const k of OAUTH_ENV) delete process.env[k];
     await expect(searchDocsByTitle('a', 'b')).rejects.toBeInstanceOf(GoogleNotConfigured);
     await expect(exportDocAsText('d1')).rejects.toBeInstanceOf(GoogleNotConfigured);
-    const ctx = await loadSalesRoundupContext({ phrase1: 'a', phrase2: 'b', maxDocs: 3, maxCharsPerDoc: 100, maxCharsTotal: 1000 });
+    const ctx = await loadMeetingTranscripts({ phrase1: 'a', phrase2: 'b', maxDocs: 3, maxCharsPerDoc: 100, maxCharsTotal: 1000 });
     expect(ctx).toBeNull();
   });
 });

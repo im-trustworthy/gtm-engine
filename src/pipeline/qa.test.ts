@@ -86,17 +86,53 @@ describe('enforceLinkedinLength — deterministic LinkedIn 300-char gate', () =>
 // enforceLinkedinLength() call in qa() fails loudly (the pure-helper tests above would stay green otherwise).
 describe('qa() wires the deterministic LinkedIn gate (integration)', () => {
   it('bounces an over-length LinkedIn draft the agent PASSED, out of qa()s returned result', async () => {
-    mRunAgent.mockResolvedValue({ passed: [draft({ channel: 'linkedin', body: long(350) })], flagged: [], revisionRequests: [], summary: 's' } as QaResult);
-    const res = await qa(makeRunContext(), [], []);
+    const d = draft({ channel: 'linkedin', body: long(350) });
+    mRunAgent.mockResolvedValue({ passed: [d], flagged: [], revisionRequests: [], summary: 's' } as QaResult);
+    const res = await qa(makeRunContext(), [{ apolloContactId: d.apolloContactId, drafts: [d] }], []);
     expect(res.passed).toHaveLength(0);
     expect(res.revisionRequests.some((r) => r.guardrail === 'linkedin-length')).toBe(true);
   });
 
   it('passes a within-limit LinkedIn draft straight through qa()', async () => {
-    mRunAgent.mockResolvedValue({ passed: [draft({ channel: 'linkedin', body: 'short note' })], flagged: [], revisionRequests: [], summary: 's' } as QaResult);
-    const res = await qa(makeRunContext(), [], []);
+    const d = draft({ channel: 'linkedin', body: 'short note' });
+    mRunAgent.mockResolvedValue({ passed: [d], flagged: [], revisionRequests: [], summary: 's' } as QaResult);
+    const res = await qa(makeRunContext(), [{ apolloContactId: d.apolloContactId, drafts: [d] }], []);
     expect(res.passed).toHaveLength(1);
     expect(res.revisionRequests).toHaveLength(0);
+  });
+});
+
+// QA judges drafts but never writes them: what reaches `passed` is always the Drafter's submitted copy.
+describe('qa() pins verdicts to the submitted drafts', () => {
+  it('returns the submitted text when QA passes a draft it rewrote', async () => {
+    const submitted = draft({ channel: 'email', body: 'Submitted body.' });
+    mRunAgent.mockResolvedValue({ passed: [{ ...submitted, body: 'Rewritten by QA with a new claim.' }], flagged: [], revisionRequests: [], summary: 's' } as QaResult);
+    const res = await qa(makeRunContext(), [{ apolloContactId: submitted.apolloContactId, drafts: [submitted] }], []);
+    expect(res.passed).toEqual([submitted]);
+  });
+
+  it('moves a passed draft that was never submitted to flagged', async () => {
+    const submitted = draft({ channel: 'email', variantId: 'A' });
+    const invented = draft({ channel: 'email', variantId: 'C', body: 'Invented draft.' });
+    mRunAgent.mockResolvedValue({ passed: [submitted, invented], flagged: [], revisionRequests: [], summary: 's' } as QaResult);
+    const res = await qa(makeRunContext(), [{ apolloContactId: submitted.apolloContactId, drafts: [submitted] }], []);
+    expect(res.passed).toEqual([submitted]);
+    expect(res.flagged).toEqual([expect.objectContaining({ guardrail: 'qa-fail', draft: invented })]);
+  });
+
+  it('points a revision request at the submitted copy, and drops one for an unknown draft', async () => {
+    const submitted = draft({ channel: 'email', variantId: 'A', body: 'Submitted body.' });
+    mRunAgent.mockResolvedValue({
+      passed: [],
+      flagged: [],
+      revisionRequests: [
+        { draft: { ...submitted, body: 'QA edit' }, reason: 'tighten the opener' },
+        { draft: draft({ channel: 'x', variantId: 'Z' }), reason: 'unknown' },
+      ],
+      summary: 's',
+    } as QaResult);
+    const res = await qa(makeRunContext(), [{ apolloContactId: submitted.apolloContactId, drafts: [submitted] }], []);
+    expect(res.revisionRequests).toEqual([{ draft: submitted, reason: 'tighten the opener' }]);
   });
 });
 

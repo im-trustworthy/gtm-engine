@@ -23,7 +23,7 @@ function makeIntakeResult(overrides: Partial<IntakeResult> = {}): IntakeResult {
   return {
     learnings: null,
     apolloPlaybook: null,
-    salesRoundupTranscripts: null,
+    meetingTranscripts: null,
     hookPerformance: [],
     conversionByTier: [],
     emailBudgetRemaining: 0,

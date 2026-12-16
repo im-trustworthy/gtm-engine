@@ -1,4 +1,4 @@
-// Phase 1 — Intake (PM-owned, no subagent).
+// Nightly step: Intake (PM-owned, no subagent).
 //
 // Loads the active learnings doc, computes the rolling email budget ONCE (the cap source of
 // truth), reconciles Gmail (degrades if Google deferred), and pulls Linear intake tickets
@@ -11,7 +11,7 @@ import { getActiveLearnings, getActivePlaybook, getHookPerformance, getConversio
 import { listIntakeTickets } from '../integrations/linear';
 import { listSentSince, listRepliesSince, stripReplyPrefix, isNonHumanReply, isBounceReply, getMessageBody, type ReplyMessage, type SentMessage } from '../integrations/gmail';
 import { isNormalizedIdentical } from './edit-normalize';
-import { loadSalesRoundupContext } from '../integrations/drive';
+import { loadMeetingTranscripts } from '../integrations/drive';
 
 // Medium priority — a sent card waiting out the cadence gap sits in the middle of In Sequence (no action owed).
 const PRIORITY_MEDIUM = 3;
@@ -37,12 +37,12 @@ export async function intake(ctx: RunContext, coordinator: Coordinator): Promise
   }
 
   // Sales-meeting notes (Drive) — week-over-week CONTEXT for the AE. Gated OFF by default; loaded
-  // once here so it's read synchronously in qualifySegment (never per-segment). loadSalesRoundupContext never
+  // once here so it's read synchronously in qualifySegment (never per-segment). loadMeetingTranscripts never
   // throws (returns null on any Drive/auth error), but guard defensively and note a gap if it ever does.
-  let salesRoundupTranscripts: string | null = null;
+  let meetingTranscripts: string | null = null;
   if (ctx.config.driveTranscriptsEnabled) {
     try {
-      salesRoundupTranscripts = await loadSalesRoundupContext({
+      meetingTranscripts = await loadMeetingTranscripts({
         phrase1: ctx.config.driveTranscriptsTitleQuery,
         phrase2: ctx.config.driveTranscriptsTitleQuery2,
         maxDocs: ctx.config.driveTranscriptsMaxDocs,
@@ -50,7 +50,7 @@ export async function intake(ctx: RunContext, coordinator: Coordinator): Promise
         maxCharsTotal: ctx.config.driveTranscriptsMaxCharsTotal,
       });
     } catch (e) {
-      gaps.push(gap('intake', `sales-roundup transcripts load failed: ${errMsg(e)}`));
+      gaps.push(gap('intake', `meeting transcripts load failed: ${errMsg(e)}`));
     }
   }
 
@@ -354,5 +354,5 @@ export async function intake(ctx: RunContext, coordinator: Coordinator): Promise
     }
   }
 
-  return { learnings, apolloPlaybook, salesRoundupTranscripts, hookPerformance, conversionByTier, emailBudgetRemaining, signalReport, intakeTickets, sendsDetected, repliesDetected, sendsReconciled, recentMemory, recentDraftEdits, gaps };
+  return { learnings, apolloPlaybook, meetingTranscripts, hookPerformance, conversionByTier, emailBudgetRemaining, signalReport, intakeTickets, sendsDetected, repliesDetected, sendsReconciled, recentMemory, recentDraftEdits, gaps };
 }

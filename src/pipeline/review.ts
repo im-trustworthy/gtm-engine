@@ -1,4 +1,4 @@
-// Phase 6.5 — PM Review + sign-off, PER PROSPECT (the PM is the operator-facing gate).
+// Nightly step: PM Review + sign-off, PER PROSPECT (the PM is the operator-facing gate).
 //
 // Per-lead model: each prospect that has a QA-passed draft is signed off on its own, as soon as its
 // chain reaches here (the orchestrator runs these concurrently, bounded by config.pipelineConcurrency).
@@ -35,23 +35,29 @@ export async function reviewOne(ctx: RunContext, lead: QualifiedLead, passedDraf
   };
   try {
     const companyDoc = readProfileDoc('company');
+    let audiencesDoc = '';
+    try {
+      audiencesDoc = readProfileDoc('audiences');
+    } catch (e) {
+      ctx.runLog.push(gap('review', `Audiences doc not loaded: ${errMsg(e)}`));
+    }
     const w = wiringFor('pm', ctx.creditAccountant);
     const input = JSON.stringify({
       task:
         'You are the PM. Review THIS prospect (sourcing, score, channel/hook, QA-passed drafts) and sign off. ' +
         'APPROVE only what is ready for the operator to send as-is: every claim traces to companyDoc, ' +
         'voice/quality is on, channel + hook fit the trigger, the trigger is CURRENT and FORWARD-relevant ' +
-        '(for any cited ongoing relationship/partnership/sponsorship/deal used as the why-now: HOLD with ' +
+        '(for any cited ongoing relationship/partnership/integration/contract used as the why-now: HOLD with ' +
         'holdCategory="stale-trigger" when it is expired/lapsed/in its final term/absent from the partner\'s ' +
-        'current channels, or — for a fast-moving sponsorship/activation/campaign — has had no development in ' +
+        'current channels, or — for a fast-moving launch/campaign/expansion — has had no development in ' +
         '~6-12 months; an old-but-still-in-force multi-year deal that is plausibly mid-term with no contrary ' +
         'signal is APPROVE, not HOLD. A true fact is not automatically a current why-now — present-tense ' +
-        '"still deep in / you sponsor" on a deal in its final term or absent from the partner\'s current ' +
+        '"still deep in / you are partnered with" on a deal in its final term or absent from the partner\'s current ' +
         'channels is a HOLD), and all guardrails hold (no autonomous send, ' +
         'email only for A-tier, privacy/no personal data). Otherwise set approved=false with a clear reason + ' +
         'concerns, AND set holdCategory to the best fit: "hallucination" (a fabricated or untraceable claim), ' +
         '"unsupported-claim" (a claim that overreaches companyDoc), "stale-trigger" (the trigger is ' +
-        'outdated, already concluded, OR a standing relationship/partnership/sponsorship/deal that is expired, ' +
+        'outdated, already concluded, OR a standing relationship/partnership/integration/contract that is expired, ' +
         'lapsed, unrenewed, expiring, in its final term, or no longer forward-active — true but not a current ' +
         'why-now), or "other". Nothing reaches the operator without your approval. Return ' +
         'exactly ONE verdict, for this apolloContactId.',
@@ -61,6 +67,9 @@ export async function reviewOne(ctx: RunContext, lead: QualifiedLead, passedDraf
         contact: `${c.firstName} ${c.maskedLastName}`,
         title: c.title,
         trigger: c.triggerSignal,
+        // The SDR's verified evidence for this prospect: a specific claim backed here is sourced.
+        triggerSourceUrl: c.triggerSourceUrl ?? null,
+        sources: c.sources ?? [],
         tier: lead.tier,
         score: lead.score,
         channel: lead.assignedChannel,
@@ -68,6 +77,9 @@ export async function reviewOne(ctx: RunContext, lead: QualifiedLead, passedDraf
         drafts: passedDrafts,
       },
       companyDoc,
+      // An audience figure is citable only to a prospect in that audience; without the doc the PM would
+      // hold every such figure as unsupported.
+      audiencesDoc,
       // PM is the police: its view ALWAYS carries every binding lesson (only plumbing ledgers drop).
       learnings: learningsViewFor('pm', ctx.learnings?.content ?? null, { enabled: ctx.config.scopedLearningsEnabled }),
       apolloPlaybook: ctx.apolloPlaybook?.content ?? null,

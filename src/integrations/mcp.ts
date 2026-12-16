@@ -1,13 +1,12 @@
-// External integration manifest — a typed SKELETON, not a client.
+// External integration manifest: a typed list, not a client.
 //
 // Lists the four external services the engine depends on and the env vars that hold their
-// credentials (the startup self-check prints this). Provider MCP endpoints change, so none are
-// hard-coded: each one is an env placeholder to confirm against the provider's own docs. The
-// engine itself talks to these services over direct REST (apollo.ts, linear.ts, supabase.ts,
-// gmail.ts, drive.ts).
+// credentials. `npm run check` (src/index.ts) prints each entry's id and authEnv; nothing reads the
+// other fields, which only describe the integration. The engine talks to these services over direct
+// REST and GraphQL (apollo.ts, linear.ts, supabase.ts, gmail.ts, drive.ts, sheet-generator.ts) and
+// opens no MCP connection to any of them; no *_MCP_URL variable is read.
 //
-// Personal connector auth (for example a person's own Claude.ai connectors) does not carry over to
-// a deployed engine; every service is authenticated server-side from env secrets.
+// Every service is authenticated server-side from env secrets.
 //
 // SAFETY: returns config objects only. No client is constructed, nothing connects.
 
@@ -16,20 +15,20 @@ export type McpTransport = 'http' | 'stdio';
 export interface McpServerSkeleton {
   id: 'apollo' | 'linear' | 'supabase' | 'google';
   transport: McpTransport;
-  /** env var holding the server URL (http) — confirm the real endpoint from provider docs. */
+  /** Name reserved for an MCP server URL. Descriptive only: nothing reads this variable. */
   urlEnv?: string;
   /** env var(s) holding the auth secret(s). Never inline a secret here. */
   authEnv: string[];
-  /** Least-privilege intent for this server. */
+  /** What the engine does with this service. Descriptive only. */
   scopes: string[];
   status: 'skeleton';
-  /** What to confirm before wiring a live MCP connection for this service. */
+  /** How the engine reaches this service. */
   note: string;
 }
 
 /**
  * The four external services the engine needs: Apollo, Linear, Supabase, Google
- * (Gmail / Sheets / Drive). Endpoints are intentionally left as env placeholders.
+ * (Gmail / Sheets / Drive). No endpoint is configured here; the integration modules hold them.
  */
 export function buildMcpServers(): McpServerSkeleton[] {
   return [
@@ -38,9 +37,9 @@ export function buildMcpServers(): McpServerSkeleton[] {
       transport: 'http',
       urlEnv: 'APOLLO_MCP_URL',
       authEnv: ['APOLLO_API_KEY'],
-      scopes: ['orgs.search', 'people.search', 'tasks.create', 'enrich (code-gated; default budget 0)'],
+      scopes: ['people.search (free)', 'orgs.search, enrich, jobs, news, people.match (paid, metered by the CreditAccountant)'],
       status: 'skeleton',
-      note: 'Confirm Apollo MCP endpoint + auth from Apollo docs. Never wire an auto-send sequence.',
+      note: 'Direct REST with APOLLO_API_KEY. Paid calls go through the CreditAccountant (run budget 0 in Phase A). Sequence and send endpoints are never called.',
     },
     {
       id: 'linear',
@@ -49,7 +48,7 @@ export function buildMcpServers(): McpServerSkeleton[] {
       authEnv: ['LINEAR_API_KEY'],
       scopes: ['issues.read', 'issues.create', 'issues.transition', 'webhook:run-now (on-demand trigger)'],
       status: 'skeleton',
-      note: 'Confirm Linear MCP endpoint + auth. The run-now webhook trigger is optional (see src/webhook.ts).',
+      note: 'Direct GraphQL with LINEAR_API_KEY. The run-now webhook trigger is optional (see src/webhook.ts).',
     },
     {
       id: 'supabase',
@@ -58,7 +57,7 @@ export function buildMcpServers(): McpServerSkeleton[] {
       authEnv: ['SUPABASE_URL', 'SUPABASE_SERVICE_ROLE_KEY'],
       scopes: ['run_state', 'accounts', 'contacts', 'dedupe', 'ab_log', 'sent_emails', 'learnings'],
       status: 'skeleton',
-      note: 'Use the project ref from SUPABASE_URL (https://<project-ref>.supabase.co). Confirm MCP auth.',
+      note: 'Direct REST through supabase-js with the service-role key. SUPABASE_URL is https://<project-ref>.supabase.co.',
     },
     {
       id: 'google',
@@ -67,7 +66,7 @@ export function buildMcpServers(): McpServerSkeleton[] {
       authEnv: ['GOOGLE_OAUTH_CLIENT_ID', 'GOOGLE_OAUTH_CLIENT_SECRET', 'GOOGLE_OAUTH_REFRESH_TOKEN'],
       scopes: ['gmail.drafts.create', 'gmail.read (reconciliation)', 'sheets.write (one-way mirror)'],
       status: 'skeleton',
-      note: 'Authenticates with the OAuth client and the refresh token from scripts/google-oauth-setup.mjs. Never exposes Gmail send.',
+      note: 'Direct REST, authenticated with the OAuth client and the refresh token from scripts/google-oauth-setup.mjs. Never calls Gmail send.',
     },
   ];
 }

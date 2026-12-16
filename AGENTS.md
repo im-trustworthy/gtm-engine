@@ -16,8 +16,10 @@ coding agents changing the code.
    pass. A new outbound host must be added to that test's allowlist, with a note on why it cannot send.
 2. **Apollo credits are budgeted.** Every credit-costing Apollo call goes through the run's
    `CreditAccountant` (`src/agents/credit-accountant.ts`), which enforces a per-run and a per-month
-   ceiling and refuses when the month-to-date total cannot be read. Phase A forces both budgets to 0.
-   Do not add an Apollo call that bypasses the accountant.
+   ceiling and refuses when the month-to-date total cannot be read. Phase A forces the per-run budget
+   (`GTM_APOLLO_RUN_CREDIT_BUDGET`) and the nightly enrichment budget (`GTM_ENRICHMENT_BUDGET_CREDITS`)
+   to 0, so Phase A spends no credits; the monthly ceiling is unchanged. Do not add an Apollo call that
+   bypasses the accountant.
 3. **Drafts cite the profile.** Claims about the seller come only from `profile/company.md`, and an
    audience's figures from `profile/audiences.md` are cited only to that audience. Prompts must not
    hard-code a company, product, customer or number.
@@ -44,7 +46,7 @@ coding agents changing the code.
 | `npm run check` | `src/index.ts`: validates auth, profile, config and prompt files; no network calls |
 | `npm run setup:db` | `src/setup/db.ts`: applies pending files in `db/migrations` with `psql` (`--dry-run`, `--print`) |
 | `npm run setup:linear` | `src/setup/linear.ts`: creates the board's workflow states and labels (`--dry-run`, `--teams`) |
-| `npm run run` | `src/run.ts`: the nightly pipeline (`--linear` when started by the webhook) |
+| `npm run run` | `src/run.ts`: the nightly pipeline (`--reconcile-only` for the board pickup alone, `--linear` when started by the webhook, `--endpoint` for a manual full run) |
 | `npm run approvals` | `src/approvals.ts`: reads approve and hold gestures; stages Gmail drafts from Phase B |
 | `npm run followups` | `src/followups.ts`: drafts due follow-up touches (`--dry-run`, `--limit N`) |
 | `npm run requests` | `src/requests.ts`: answers tickets labelled `request` |
@@ -57,7 +59,7 @@ coding agents changing the code.
 | `npm run typecheck` | `tsc --noEmit` |
 | `npm test` | `vitest run`: the full suite, no network and no model calls |
 | `npm run evals` | Golden evals against the real model (`GTM_EVALS=1`); costs money, never run in CI |
-| `npm run build` | Bundles the entry points into `dist/` with esbuild for deployment |
+| `npm run build` | Bundles the deployed entry points (`run`, `calibrate`, `watchdog`, `approvals`, `requests`, `followups`, `webhook` and `index`) into `dist/` with esbuild |
 
 Before you finish a change, run `npm run typecheck` and `npm test`, and `npm run check` if you touched
 config, the profile or prompts.
@@ -102,16 +104,21 @@ Tests sit next to the code they cover as `*.test.ts`.
 
 `src/run.ts` calls `runPipeline()` in `src/orchestrator/pipeline.ts`. In order:
 
-1. **Start.** Check the Claude credential for `GTM_AUTH_MODE`, open a run record keyed by date so a
-   repeated trigger does not run twice, create the run's credit and token accountants, and make sure
-   the board's states and labels exist.
+1. **Start.** Check the Claude credential for `GTM_AUTH_MODE` and validate the config, open the run
+   record, create the run's credit and token accountants, and make sure the board's states and the
+   labels the engine writes exist (`intake` and `run-now` are created only by `npm run setup:linear`).
+   The run record is keyed by UTC date and trigger, so a repeat run on the same day reuses the record
+   and runs the pipeline again in full; the monthly credit ceiling still caps what a repeat can spend.
+   The webhook starts one run at a time and waits `GTM_TRIGGER_COOLDOWN_MS` between starts.
 2. **Board hygiene.** Cancel cards stuck in work-in-progress columns past `GTM_STALE_WIP_DAYS`.
 3. **Intake** (`pipeline/intake.ts`). Read Gmail for the operator's sends and prospects' replies, start
    or stop sequence clocks from real sends, and read the `intake` ticket whose title contains "signal report"
    (its description reaches the SDRs as `signalReport`).
 4. **Sweeps.** Flag staged touches with no send after the grace period (`awaiting-send`), flag
    exhausted sequences (`needs-disposition`) and apply the default disposition after its grace days.
-   On weekends the run stops here (reconcile only).
+   A run started with `--reconcile-only` (the weekend cron) skips step 2 and stops here. A full run
+   started by cron (no `--linear` or `--endpoint`) on a Saturday or Sunday in `GTM_TIMEZONE` skips
+   entirely (`src/schedule.ts`).
 5. **Source** (`pipeline/source.ts`). One SDR agent per profile segment, run concurrently; results
    are merged and deduplicated. A failing segment is logged and the others continue.
 6. **CRM filter** (`pipeline/crm-filter.ts`). Drop contacted, suppressed, in-flight and do-not-contact
@@ -139,8 +146,11 @@ phase has a time limit (`GTM_MAX_PHASE_MINUTES`).
 ## Working with agents and prompts
 
 - `runAgent()` in `src/agents/run-agent.ts` is the only way code calls a model. It loads the agent's
-  prompt from `prompts/<agent>.md`, adds the profile documents from `src/grounding/registry.ts`, wires
-  the agent's tools and validates the result against a zod schema.
+  prompt from `prompts/<agent>.md`, appends the operating-mode and date instructions, wires the
+  agent's tools and validates the result against a zod schema. It does not add the profile documents:
+  each phase reads them with `readProfileDoc()` (`src/profile/index.ts`) and passes them in its own
+  input JSON. `src/grounding/registry.ts` lists the documents and their trust levels; `npm run check`
+  counts them, and the SDR, recycle and requests code take the Apollo toolkit path from it.
 - Prompts are seller-neutral. Refer to the seller as "the seller" or as `{{company}}`, which
   `src/agents/prompt-loader.ts` replaces with the `name` in `profile/company.md`. It is the only token;
   any other `{{...}}` makes the loader throw. Never write a company name into a prompt;

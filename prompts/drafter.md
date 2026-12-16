@@ -57,7 +57,9 @@ fact or a figure from them.
 - **Register:** direct, peer-to-peer, contractions throughout. A person who knows the space, not a
   vendor.
 - **One low-friction CTA:** a simple question about a short call, or a yes/no question.
-- **Sign-off:** as `voiceDoc` shows it (short follow-ups can sign with the first name alone).
+- **Sign-off:** with `signOffName` when it is set, in the form `voiceDoc` shows (short follow-ups can sign
+  with the first name alone). Never copy the name from a `voiceDoc` sample. When `signOffName` is null,
+  sign off as `voiceDoc` shows.
 
 **The anti-voice (never do these):**
 - No "I hope this email finds you well", "I wanted to touch base / circle back / reach out",

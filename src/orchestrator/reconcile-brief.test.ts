@@ -7,7 +7,7 @@ import type { IntakeResult } from '../pipeline/types';
 // run.ts (prints .markdown) and closeRunState (reads the zeroed counts) depend on — the short-circuit itself
 // is glue over intake (no full-pipeline harness exists), so this locks the one piece of new pure logic.
 const intake = (over: Partial<IntakeResult> = {}): IntakeResult => ({
-  learnings: null, apolloPlaybook: null, salesRoundupTranscripts: null, hookPerformance: [], conversionByTier: [],
+  learnings: null, apolloPlaybook: null, meetingTranscripts: null, hookPerformance: [], conversionByTier: [],
   emailBudgetRemaining: 10, signalReport: null, intakeTickets: [],
   sendsDetected: 0, repliesDetected: 0, sendsReconciled: 0, recentMemory: [], recentDraftEdits: [], gaps: [],
   ...over,

@@ -1,4 +1,4 @@
-// Phase 7 — Stage (PM).
+// Nightly step: Stage (PM).
 //
 // Operates ONLY on PM-approved leads (the sign-off gate lives in the Review phase). Applies the
 // code gates per draft (suppression → email cap → enriched-within-budget), writes the Supabase

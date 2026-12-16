@@ -1,4 +1,4 @@
-// Phase 8 — Brief (PM).
+// Nightly step: Brief (PM).
 //
 // Invokes the Analyst (recommend-only), assembles the Morning Brief, writes a
 // learnings v+1 row (pending sign-off — single-writer = PM), and delivers the brief as a Linear

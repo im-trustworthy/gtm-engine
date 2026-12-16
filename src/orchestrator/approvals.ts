@@ -441,9 +441,9 @@ export async function resolveRecipientEmail(
 ): Promise<string | null> {
   // Known-dead address (migration 0021): a delivery bounce marked this contact's work_email invalid.
   // Refuse to stage to it — and don't burn a Phase-C credit re-revealing the same dead address from the
-  // same Apollo record. The gap tells the operator the fix lives on the card (new address or close).
+  // same Apollo record. The gap tells the operator what they can do: close the lead with `hold`.
   if (contact.emailBouncedAt) {
-    gaps.push(`work_email bounced on ${contact.emailBouncedAt.slice(0, 10)} — staging held (fix the address on the card, or close/multithread the lead)`);
+    gaps.push(`work_email bounced on ${contact.emailBouncedAt.slice(0, 10)} — staging held for this contact (close the lead with a "hold" comment)`);
     return null;
   }
   if (contact.workEmail) return contact.workEmail;

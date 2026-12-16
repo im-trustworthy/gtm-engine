@@ -57,5 +57,5 @@ if (GTM_CRM_SHEET_ID) {
   if (sheet.properties?.title) console.log(`✅ Sheets OK — "${sheet.properties.title}"`);
   else console.error('⚠ Sheets check failed (confirm GTM_CRM_SHEET_ID + that the sheet is shared with you):', sheet);
 } else {
-  console.log('ℹ GTM_CRM_SHEET_ID not set — skipping the Sheets check (optional for now).');
+  console.log('ℹ GTM_CRM_SHEET_ID not set — skipping the Sheets check (the sheet export is optional).');
 }

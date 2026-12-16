@@ -87,12 +87,11 @@ export interface Config {
   /** Whole-run wall-clock limit in minutes. The run fails (and the watchdog alerts) rather than
    *  overrunning the brief deadline. 0 disables. */
   maxRunMinutes: number;
-  /** True when deployed (RENDER=true, or GTM_FORCE_PRODUCTION=true). Turns soft local warnings into
-   *  hard pre-run failures so an unattended run cannot start misconfigured. */
+  /** True when deployed (RENDER=true, or GTM_FORCE_PRODUCTION=true). Informational: no check reads it. */
   isProduction: boolean;
 
   // ── Volume ──
-  /** Qualified leads kept per run: the floor the brief reports against and the overall ceiling. */
+  /** Qualified leads kept per run: `max` is the ceiling; `min` is shown by `npm run check` only. */
   dailyQualifiedTarget: { min: number; max: number };
   /** Qualified leads kept from each sourcing segment, so no segment crowds out another. */
   perSegmentQualifiedTarget: number;
@@ -292,7 +291,8 @@ export function loadConfig(): Config {
     // Phase A is the dry run: it spends no Apollo credits whatever the budgets say, so agents use the
     // free People Search only and every email reveal is queued.
     nightlyEnrichmentBudgetCredits: spendsCredits ? num('GTM_ENRICHMENT_BUDGET_CREDITS', 0) : 0,
-    enrichmentCostPerEmailCredit: num('GTM_ENRICHMENT_COST_PER_EMAIL', 1),
+    // At least 1: a reveal is never budgeted as free, so a mistyped 0 or negative cannot lift the cap.
+    enrichmentCostPerEmailCredit: Math.max(1, num('GTM_ENRICHMENT_COST_PER_EMAIL', 1)),
     eagerReveal: bool('GTM_EAGER_REVEAL', false),
     eagerRevealRunBudget: Math.max(0, num('GTM_EAGER_REVEAL_RUN_BUDGET', 60)),
 

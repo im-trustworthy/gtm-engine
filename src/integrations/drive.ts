@@ -1,12 +1,12 @@
 // Google Drive integration — READ-ONLY. The AE reads the team's recurring sales-meeting notes (Google Docs
-// matched by title, e.g. a weekly sales roundup) for week-over-week context.
+// matched by title, e.g. a weekly sales meeting) for week-over-week context.
 //
 // STRUCTURAL GUARANTEE: search + export only. No write/create/delete/update function exists here — do not
 // add one. The granted scope is drive.readonly, which CANNOT mutate Drive, by design. Direct Drive v3 REST,
 // like gmail.ts / sheet-generator.ts (no SDK, no live MCP).
 //
 // Auth: the shared OAuth refresh token (google-auth.ts). Until the OAuth env is set, googleConfigured() is
-// false and the entry points throw GoogleNotConfigured; loadSalesRoundupContext() swallows that (and any
+// false and the entry points throw GoogleNotConfigured; loadMeetingTranscripts() swallows that (and any
 // Drive error) and returns null, so a missing scope / Drive outage never aborts a qualify run (Phase-A-safe,
 // mirrors Gmail reconciliation).
 
@@ -30,7 +30,7 @@ function escapeQ(s: string): string {
 
 /**
  * Search Drive Google-Docs whose title contains BOTH phrases, newest first (read-only/idempotent). One page
- * (pageSize 25) — the roundup series is weekly, so the most-recent few are always on page one. Throws
+ * (pageSize 25) — a meeting series is usually weekly, so the most-recent few are always on page one. Throws
  * GoogleNotConfigured if the OAuth env is unset.
  */
 export async function searchDocsByTitle(phrase1: string, phrase2: string, limit = 25): Promise<DriveFile[]> {
@@ -137,7 +137,7 @@ export async function readDriveLinkAsText(urlOrId: string): Promise<string> {
   throw new UnsupportedDriveType(mime);
 }
 
-export interface SalesRoundupOpts {
+export interface MeetingTranscriptOpts {
   phrase1: string;
   phrase2: string;
   maxDocs: number;
@@ -155,7 +155,7 @@ export interface SalesRoundupOpts {
  * on top of that budget (≈ maxDocs × title length), so the returned string is body-budget + labels, not a
  * literal byte ceiling — fine for an AE prompt where the candidate-pool size, not this, is the real bound.
  */
-export async function loadSalesRoundupContext(opts: SalesRoundupOpts): Promise<string | null> {
+export async function loadMeetingTranscripts(opts: MeetingTranscriptOpts): Promise<string | null> {
   try {
     const files = await searchDocsByTitle(opts.phrase1, opts.phrase2, opts.maxDocs);
     if (files.length === 0) return null;

@@ -34,12 +34,12 @@ vi.mock('../integrations/gmail', async (importOriginal) => ({
   getMessageBody: vi.fn(), // edit mining — the sent-body fetch
 }));
 vi.mock('../integrations/linear', () => ({ listIntakeTickets: vi.fn().mockResolvedValue([]) }));
-vi.mock('../integrations/drive', () => ({ loadSalesRoundupContext: vi.fn().mockResolvedValue(null) }));
+vi.mock('../integrations/drive', () => ({ loadMeetingTranscripts: vi.fn().mockResolvedValue(null) }));
 
 import { intake } from './intake';
 import { findContactByThreadId, findContactIdByEmail, reconcileEmailReplyOutcome, advanceLifecycleStage, markEmailDraftSent, markEmailDraftSentReturning, insertDraftEdit, getRecentDraftEdits, stampAbLogSentFromDrafts, hasApprovedEmailDraftForContact, igniteOrAnchorCampaign, stopCampaign, getContactTicketId, markContactEmailBounced } from '../integrations/supabase';
 import { listRepliesSince, listSentSince, getMessageBody } from '../integrations/gmail';
-import { loadSalesRoundupContext } from '../integrations/drive';
+import { loadMeetingTranscripts } from '../integrations/drive';
 import type { Coordinator } from '../orchestrator/coordinator';
 import { makeRunContext } from '../testkit/fixtures';
 
@@ -76,7 +76,7 @@ const mStop = stopCampaign as unknown as ReturnType<typeof vi.fn>;
 const mMarkBounced = markContactEmailBounced as unknown as ReturnType<typeof vi.fn>;
 const mReplies = listRepliesSince as unknown as ReturnType<typeof vi.fn>;
 const mSent = listSentSince as unknown as ReturnType<typeof vi.fn>;
-const mDrive = loadSalesRoundupContext as unknown as ReturnType<typeof vi.fn>;
+const mDrive = loadMeetingTranscripts as unknown as ReturnType<typeof vi.fn>;
 
 const reply = (o: Partial<{ threadId: string; from: string; subject: string }> = {}) => ({
   threadId: o.threadId ?? 'thread_abc',
@@ -125,11 +125,11 @@ beforeEach(() => {
   mDrive.mockReset().mockResolvedValue(null);
 });
 
-describe('intake — sales-roundup transcripts gate', () => {
-  it('default OFF: never calls the Drive loader and leaves salesRoundupTranscripts null', async () => {
+describe('intake — meeting transcripts gate', () => {
+  it('default OFF: never calls the Drive loader and leaves meetingTranscripts null', async () => {
     const res = await intake(makeRunContext(), mCoord); // driveTranscriptsEnabled defaults false
     expect(mDrive).not.toHaveBeenCalled();
-    expect(res.salesRoundupTranscripts).toBeNull();
+    expect(res.meetingTranscripts).toBeNull();
   });
 
   it('enabled: loads with the configured phrases/caps and plumbs the result into IntakeResult', async () => {
@@ -145,7 +145,7 @@ describe('intake — sales-roundup transcripts gate', () => {
       maxCharsPerDoc: ctx.config.driveTranscriptsMaxCharsPerDoc,
       maxCharsTotal: ctx.config.driveTranscriptsMaxCharsTotal,
     });
-    expect(res.salesRoundupTranscripts).toBe('WEEK 42 — fintech pipeline review');
+    expect(res.meetingTranscripts).toBe('WEEK 42 — fintech pipeline review');
   });
 
   it('enabled but the loader throws: degrades to null and records a gap (never aborts intake)', async () => {
@@ -153,8 +153,8 @@ describe('intake — sales-roundup transcripts gate', () => {
     const ctx = makeRunContext();
     ctx.config.driveTranscriptsEnabled = true;
     const res = await intake(ctx, mCoord);
-    expect(res.salesRoundupTranscripts).toBeNull();
-    expect(res.gaps.some((g) => /sales-roundup transcripts load failed/.test(g.message))).toBe(true);
+    expect(res.meetingTranscripts).toBeNull();
+    expect(res.gaps.some((g) => /meeting transcripts load failed/.test(g.message))).toBe(true);
   });
 });
 

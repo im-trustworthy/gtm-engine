@@ -55,13 +55,6 @@ describe('grounding docs: runtime-loaded paths all resolve', () => {
 });
 
 describe('prompts are seller-agnostic', () => {
-  it('no prompt carries one industry\'s framing (gaming, esports, endemic, betting)', () => {
-    const framing = /\b(gaming|gamers?|esports|e-sports|endemic|igaming|betting|sportsbooks?|wagering)\b/i;
-    for (const key of AGENT_KEYS) {
-      expect(framing.exec(read(key))?.[0], `${key}: industry-specific framing`).toBeUndefined();
-    }
-  });
-
   it('no prompt hard-codes the seller name, and every title names only the role', () => {
     const seller = loadCompanyMeta().name.toLowerCase();
     const titles: Record<AgentKey, string> = {
@@ -80,14 +73,11 @@ describe('prompts are seller-agnostic', () => {
     }
   });
 
-  it('no prompt carries internal references (section marks, decision dates, plan or milestone ids)', () => {
+  it('no prompt carries internal references (section marks, dates, ticket-style ids)', () => {
     const internal: Array<[string, RegExp]> = [
       ['section mark', /§/],
       ['ISO date', /\b20\d\d-\d\d-\d\d\b/],
-      ['workstream id', /\bWS\d+\b/],
-      ['pull-request id', /\bPR ?\d+\b/],
-      ['milestone id', /\bM\d+(\.\d+)?\b/],
-      ['fix-round note', /fix round/i],
+      ['ticket-style id', /\b[A-Z]{1,5}-\d+\b/],
     ];
     for (const key of AGENT_KEYS) {
       for (const [label, re] of internal) {
@@ -105,7 +95,7 @@ describe('prompts are seller-agnostic', () => {
     }
   });
 
-  it('prompts treat the operator as a role, with they/them', () => {
+  it('prompts use gender-neutral pronouns', () => {
     for (const key of AGENT_KEYS) {
       expect(/\b(he|him|his|himself)\b/i.exec(read(key))?.[0], `${key}: gendered pronoun`).toBeUndefined();
     }

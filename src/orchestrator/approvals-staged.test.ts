@@ -109,7 +109,7 @@ beforeEach(() => {
   m.getDrafts.mockReset();
   m.countSocial.mockReset().mockResolvedValue(0);
   m.dossier.mockReset().mockResolvedValue({
-    fullName: 'Sam Carter', workEmail: 'sam@example.com', title: 'VP Brand', company: 'Northwind Labs',
+    fullName: 'Sam Carter', workEmail: 'sam@example.com', title: 'VP Marketing', company: 'Northwind Labs',
     channel: 'email', hookId: 'new-leader', linkedinUrl: null,
   });
   m.advance.mockReset().mockResolvedValue(1);
@@ -239,7 +239,7 @@ describe('processApprovals — Staged transition + lifecycle start', () => {
     m.getDrafts.mockResolvedValue([]); // social-only lead
     m.countSocial.mockResolvedValue(1);
     m.dossier.mockResolvedValue({
-      fullName: 'Sam Carter', workEmail: null, title: 'VP Brand', company: 'Northwind Labs',
+      fullName: 'Sam Carter', workEmail: null, title: 'VP Marketing', company: 'Northwind Labs',
       channel: 'linkedin', hookId: 'new-leader', linkedinUrl: 'https://linkedin.com/in/sam',
     });
     m.socialBodies.mockResolvedValue([{ id: 'd1', channel: 'linkedin', body: 'Hi Sam, loved your launch...' }]);
@@ -257,7 +257,7 @@ describe('processApprovals — Staged transition + lifecycle start', () => {
     m.getContact.mockResolvedValue(contact());
     m.getDrafts.mockResolvedValue([{ id: 'd1', subject: 'S1', body: 'B1', gmailDraftId: null }]);
     m.dossier.mockResolvedValue({
-      fullName: 'Sam Carter', workEmail: 'sam@example.com', title: 'VP Brand', company: 'Northwind Labs',
+      fullName: 'Sam Carter', workEmail: 'sam@example.com', title: 'VP Marketing', company: 'Northwind Labs',
       channel: 'email', hookId: 'new-leader', linkedinUrl: null,
     });
 
@@ -265,7 +265,7 @@ describe('processApprovals — Staged transition + lifecycle start', () => {
 
     const post = coord.postWork.mock.calls.find((c) => c[1] === 'Operator — APPROVED ✅');
     const body = post![2] as string;
-    expect(body).toContain('[LinkedIn search](https://www.linkedin.com/search/results/people/?keywords=Sam%20Northwind%20Labs%20VP%20Brand)');
+    expect(body).toContain('[LinkedIn search](https://www.linkedin.com/search/results/people/?keywords=Sam%20Northwind%20Labs%20VP%20Marketing)');
   });
 
   it("already-approved lead that newly stages STILL gets the dossier (dossier on readyToStage, not just isNewDecision)", async () => {

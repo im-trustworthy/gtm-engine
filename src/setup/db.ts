@@ -36,10 +36,25 @@ export function listMigrations(dir = MIGRATIONS_DIR): string[] {
 }
 
 /** Every migration as one script, each preceded by a header comment naming its file. */
+const TRACKING_SQL =
+  'create schema if not exists gtm_meta; ' +
+  'create table if not exists gtm_meta.schema_migrations (name text primary key, applied_at timestamptz not null default now());';
+
+/** Every migration as one script for the Supabase SQL editor, for an EMPTY database. It also creates the
+ *  tracking table and records each migration after its SQL, so a later `npm run setup:db` applies only
+ *  newer ones instead of re-running these. */
 export function printableScript(dir = MIGRATIONS_DIR): string {
-  return listMigrations(dir)
-    .map((n) => `-- ════ ${n} ════\n${readFileSync(resolve(dir, n), 'utf8').trimEnd()}\n`)
+  const head =
+    '-- GTM Engine schema: every migration in order. Run once, on an empty database.\n' +
+    `${TRACKING_SQL}\n`;
+  const body = listMigrations(dir)
+    .map(
+      (n) =>
+        `-- ════ ${n} ════\n${readFileSync(resolve(dir, n), 'utf8').trimEnd()}\n` +
+        `insert into gtm_meta.schema_migrations (name) values ('${n}') on conflict (name) do nothing;\n`,
+    )
     .join('\n');
+  return `${head}\n${body}`;
 }
 
 export function pendingMigrations(all: string[], applied: Iterable<string>): string[] {
@@ -47,12 +62,25 @@ export function pendingMigrations(all: string[], applied: Iterable<string>): str
   return all.filter((n) => !done.has(n));
 }
 
-const TRACKING_SQL =
-  'create schema if not exists gtm_meta; ' +
-  'create table if not exists gtm_meta.schema_migrations (name text primary key, applied_at timestamptz not null default now());';
+
+/** The connection string without its password, plus the password for PGPASSWORD, so the password never
+ *  appears on a command line where other users of the machine could see it. Unparseable: passed as is. */
+export function splitPassword(url: string): { url: string; password: string | null } {
+  try {
+    const u = new URL(url);
+    if (!u.password) return { url, password: null };
+    const password = decodeURIComponent(u.password);
+    u.password = '';
+    return { url: u.toString(), password };
+  } catch {
+    return { url, password: null };
+  }
+}
 
 function psql(url: string, args: string[]): { ok: boolean; out: string; err: string } {
-  const r = spawnSync('psql', ['-d', url, '-v', 'ON_ERROR_STOP=1', '-X', '-q', ...args], { encoding: 'utf8' });
+  const conn = splitPassword(url);
+  const env = conn.password === null ? process.env : { ...process.env, PGPASSWORD: conn.password };
+  const r = spawnSync('psql', ['-d', conn.url, '-v', 'ON_ERROR_STOP=1', '-X', '-q', ...args], { encoding: 'utf8', env });
   if (r.error) return { ok: false, out: '', err: r.error.message };
   return { ok: r.status === 0, out: r.stdout ?? '', err: r.stderr ?? '' };
 }
@@ -83,15 +111,24 @@ async function main(): Promise<void> {
     fail('psql was not found on PATH. Install the PostgreSQL client, or use `npm run setup:db -- --print`.');
   }
 
-  const setup = psql(url, ['-c', TRACKING_SQL]);
-  if (!setup.ok) fail(`could not create the migration record table: ${setup.err.trim()}`);
-  const listed = psql(url, ['-At', '-c', 'select name from gtm_meta.schema_migrations']);
-  if (!listed.ok) fail(`could not read applied migrations: ${listed.err.trim()}`);
-  const applied = listed.out.split('\n').map((s) => s.trim()).filter(Boolean);
+  // --dry-run changes nothing: it only reads the record table, and treats a missing one as "none applied".
+  const dryRun = args.has('--dry-run');
+  if (!dryRun) {
+    const setup = psql(url, ['-c', TRACKING_SQL]);
+    if (!setup.ok) fail(`could not create the migration record table: ${setup.err.trim()}`);
+  }
+  const exists = psql(url, ['-At', '-c', "select to_regclass('gtm_meta.schema_migrations') is not null"]);
+  if (!exists.ok) fail(`could not reach the database: ${exists.err.trim()}`);
+  let applied: string[] = [];
+  if (exists.out.trim() === 't') {
+    const listed = psql(url, ['-At', '-c', 'select name from gtm_meta.schema_migrations']);
+    if (!listed.ok) fail(`could not read applied migrations: ${listed.err.trim()}`);
+    applied = listed.out.split('\n').map((s) => s.trim()).filter(Boolean);
+  }
   const pending = pendingMigrations(all, applied);
 
   process.stdout.write(`${applied.length} applied, ${pending.length} pending\n`);
-  if (args.has('--dry-run')) {
+  if (dryRun) {
     for (const n of pending) process.stdout.write(`  pending  ${n}\n`);
     return;
   }

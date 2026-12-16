@@ -265,13 +265,13 @@ describe('remainingEmailBudget — advisory rolling cap', () => {
 
 describe('linkedinSearchUrl — derived people-search URL (never the masked last name)', () => {
   it('encodes firstName + company + title into the keyword query', () => {
-    expect(linkedinSearchUrl('Sam', 'Northwind Labs', 'VP Brand')).toBe(
-      'https://www.linkedin.com/search/results/people/?keywords=Sam%20Northwind%20Labs%20VP%20Brand',
+    expect(linkedinSearchUrl('Sam', 'Northwind Labs', 'VP Marketing')).toBe(
+      'https://www.linkedin.com/search/results/people/?keywords=Sam%20Northwind%20Labs%20VP%20Marketing',
     );
   });
   it('drops empty/undefined parts (no leading/trailing/double spaces in the keywords)', () => {
-    expect(linkedinSearchUrl('Sam', undefined, 'VP Brand')).toBe(
-      'https://www.linkedin.com/search/results/people/?keywords=Sam%20VP%20Brand',
+    expect(linkedinSearchUrl('Sam', undefined, 'VP Marketing')).toBe(
+      'https://www.linkedin.com/search/results/people/?keywords=Sam%20VP%20Marketing',
     );
     expect(linkedinSearchUrl(undefined, undefined, undefined)).toBe(
       'https://www.linkedin.com/search/results/people/?keywords=',

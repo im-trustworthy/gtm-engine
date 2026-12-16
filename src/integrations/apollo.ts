@@ -105,7 +105,7 @@ export interface PeopleSearchParams {
   organizationJobTitles?: string[];
   /** Number of open roles range (hiring intensity). */
   organizationNumJobsRange?: NumRange;
-  /** Founded-year range — newer brands building from scratch are receptive. */
+  /** Founded-year range, e.g. younger companies still choosing their tools. */
   organizationFoundedYearRange?: NumRange;
   /** Technographic — uses a tool that signals fit. */
   technologyUids?: string[];

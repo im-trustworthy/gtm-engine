@@ -157,6 +157,14 @@ const PAGE = `<!doctype html>
 </html>`;
 
 const server = createServer(async (req, res) => {
+  // Only answer requests addressed to this loopback host, so a web page cannot reach the metrics through a
+  // DNS name that points at 127.0.0.1 (DNS rebinding).
+  const host = String(req.headers.host ?? '').toLowerCase();
+  if (host !== `${HOST}:${PORT}` && host !== `localhost:${PORT}`) {
+    res.writeHead(403, { 'content-type': 'text/plain' });
+    res.end('forbidden');
+    return;
+  }
   const url = (req.url ?? '').split('?')[0];
   if (req.method === 'GET' && (url === '/' || url === '/index.html')) {
     res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });

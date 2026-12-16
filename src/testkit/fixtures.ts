@@ -29,7 +29,7 @@ export function makeRunContext(overrides: Partial<RunContext> = {}): RunContext 
     nowIso: '2026-06-23T00:00:00.000Z',
     learnings: null,
     apolloPlaybook: null,
-    salesRoundupTranscripts: null,
+    meetingTranscripts: null,
     recentMemory: [],
     hookPerformance: [],
     conversionByTier: [],

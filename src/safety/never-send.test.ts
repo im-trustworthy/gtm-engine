@@ -29,13 +29,42 @@ const SOURCE_FILES = [
   ...walk(join(REPO_ROOT, 'scripts'), (p) => p.endsWith('.mjs') || p.endsWith('.ts') || p.endsWith('.js')),
 ];
 
-/** Code lines only: whole-line comments are dropped so a comment that names a forbidden endpoint
- *  (to explain why it is absent) does not trip the scan. */
+/** Code lines only: comments are dropped so a comment that names a forbidden endpoint (to explain why it
+ *  is absent) does not trip the scan. Block comments are tracked from their opening to their closing
+ *  marker, so code after a closing marker on the same line is still scanned, and a line that merely starts
+ *  with `*` outside a comment (a multiplication) is not skipped. Line comments drop only the text after
+ *  `//` when it is not part of a URL. */
 function codeLines(path: string): Array<{ n: number; text: string }> {
-  return readFileSync(path, 'utf8')
+  const out: Array<{ n: number; text: string }> = [];
+  let inBlock = false;
+  readFileSync(path, 'utf8')
     .split('\n')
-    .map((text, i) => ({ n: i + 1, text }))
-    .filter(({ text }) => !/^\s*(\/\/|\/\*|\*)/.test(text));
+    .forEach((line, i) => {
+      let code = '';
+      let rest = line;
+      while (rest.length > 0) {
+        if (inBlock) {
+          const end = rest.indexOf('*/');
+          if (end === -1) { rest = ''; break; }
+          rest = rest.slice(end + 2);
+          inBlock = false;
+          continue;
+        }
+        const start = rest.indexOf('/*');
+        const lineComment = rest.search(/(^|[^:])\/\//);
+        if (lineComment !== -1 && (start === -1 || lineComment < start)) {
+          code += rest.slice(0, lineComment + (rest[lineComment] === '/' ? 0 : 1));
+          rest = '';
+          break;
+        }
+        if (start === -1) { code += rest; rest = ''; break; }
+        code += rest.slice(0, start);
+        rest = rest.slice(start + 2);
+        inBlock = true;
+      }
+      if (code.trim() !== '') out.push({ n: i + 1, text: code });
+    });
+  return out;
 }
 
 function scan(pattern: RegExp): string[] {

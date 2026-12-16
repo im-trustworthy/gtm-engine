@@ -1,4 +1,4 @@
-// Phase 5 — Draft (Drafter).
+// Nightly step: Draft (Drafter).
 //
 // Writes channel-appropriate outreach in the operator voice. Email = exactly 2 A/B variants
 // (different subject + hook framing). Constrained to the proof bank (the company doc's proof
@@ -112,6 +112,8 @@ export async function draft(ctx: RunContext, leads: QualifiedLead[], enrichResul
     })),
     companyDoc,
     voiceDoc,
+    // The operator signs every draft (GTM_OPERATOR_NAME). Empty: sign off as voiceDoc shows.
+    signOffName: ctx.config.operatorName.trim() || null,
     audiencesDoc,
     // The Drafter's scoped slice; the channel opt is set ONLY when this batch is single-channel
     // (a mixed batch widens to every channel-scoped lesson — absence widens, never narrows).
@@ -239,6 +241,8 @@ export async function redraft(
     }),
     companyDoc,
     voiceDoc,
+    // The operator signs every draft (GTM_OPERATOR_NAME). Empty: sign off as voiceDoc shows.
+    signOffName: ctx.config.operatorName.trim() || null,
     audiencesDoc,
     // The Drafter's scoped slice; channel from the flagged drafts when single-channel (else widened).
     learnings: learningsViewFor('drafter', ctx.learnings?.content ?? null, {

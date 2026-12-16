@@ -153,8 +153,34 @@ describe('isSsrfBlockedUrl — WebFetch SSRF denylist', () => {
     'https://sub.example.co.uk/path?q=1',
     'http://172.32.0.1/', // 172.32 is OUTSIDE the private 172.16-31 range → public
     'http://8.8.8.8/',
+    'https://fdic.gov/', // names that merely START with fc/fd/fe80 are ordinary domains
+    'https://www.fcbarcelona.com/',
+    'https://[2606:4700:4700::1111]/', // a public IPv6 address
   ])('ALLOWS a legitimate external url: %s', (url) => {
     expect(isSsrfBlockedUrl(url)).toBe(false);
+  });
+
+  it.each([
+    'http://[::ffff:169.254.169.254]/', // IPv4-mapped IPv6
+    'http://[::ffff:127.0.0.1]:3000/',
+    'http://[::ffff:10.0.0.1]/',
+    'http://[::a9fe:a9fe]/', // IPv4-compatible IPv6
+    'http://[64:ff9b::a9fe:a9fe]/', // NAT64
+    'http://[2002:a9fe:a9fe::1]/', // 6to4 wrapping 169.254.169.254
+    'http://[fe90::1]/', // link-local beyond fe80::
+    'http://[fec0::1]/', // site-local
+    'http://localhost./', // trailing dot
+    'http://foo.localhost/',
+    'http://metadata.google.internal./',
+    'http://169.254.169.254.nip.io/', // wildcard DNS to an embedded IP
+    'http://198.18.0.1/', // benchmarking
+    'http://224.0.0.1/', // multicast
+    'http://255.255.255.255/',
+    'http://2130706433/', // decimal 127.0.0.1
+    'http://0x7f.1/', // hex short form
+    'http://user:pw@example.com/', // credentials in the url
+  ])('BLOCKS an encoded or less common private target: %s', (url) => {
+    expect(isSsrfBlockedUrl(url)).toBe(true);
   });
 });
 

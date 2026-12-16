@@ -55,8 +55,9 @@ COPY profile ./profile
 # the wrapped command, so the image is safe to run anywhere.
 COPY --chmod=0755 deploy/with-heartbeat.sh ./with-heartbeat.sh
 
-# Skip the CLI's first-run onboarding and permission prompt so headless runs never wait for input.
-RUN printf '{"hasCompletedOnboarding":true,"bypassPermissionsModeAccepted":true}' > /home/gtm/.claude.json \
+# Skip the CLI's first-run onboarding so headless runs never wait for input. Permission bypass is NOT
+# accepted here: agents run in the default permission mode behind the tool guard in src/agents/run-agent.ts.
+RUN printf '{"hasCompletedOnboarding":true}' > /home/gtm/.claude.json \
   && chown -R gtm:gtm /home/gtm
 
 USER gtm

@@ -96,7 +96,8 @@ force when the sequence starts is copied onto the sequence row.
 
 ## 4. Drafting a follow-up
 
-The follow-ups job (`npm run followups`, the `gtm-followups` cron) runs each weekday after the nightly run.
+The follow-ups job (`npm run followups`, the `gtm-followups` cron) runs each weekday at a fixed time (07:00 UTC
+in `render.yaml`). It does not wait for the nightly run, which may still be running then.
 
 It selects sequences that are `active`, have a due date that has passed, are below their touch limit, and
 whose contact is not marked do-not-contact and has not replied, become positive, booked a meeting or become a
@@ -167,10 +168,10 @@ The PM recommends **Timeout** for A, B and C tier accounts and **Close** for unt
 never recommends multi-thread on its own. The timeout window is, in order: the operator's override, the window
 the AE set for the lead, then the tier default (A: 1 month, B: 2 months, C: 3 months).
 
-If the operator does nothing for `GTM_DISPOSITION_GRACE_DAYS` (7 by default), the nightly run applies the
-recommendation. A card carrying a `disp-*` label the engine has not yet processed is left alone. Applying a
-disposition is a compare-and-swap on `needs_disposition`, so the operator's gesture and the grace can never
-both apply.
+If the operator does nothing for `GTM_DISPOSITION_GRACE_DAYS` (7 by default), the nightly run (or the weekend
+reconcile) applies the recommendation. A card carrying a `disp-*` label the engine has not yet processed is left
+alone. Applying a disposition is a compare-and-swap on `needs_disposition`, so the operator's gesture and the
+grace can never both apply.
 
 ## 8. Timeout and re-engagement
 
@@ -247,7 +248,7 @@ leads and **Held** for leads that are finished or stopped. Set the In Sequence c
 | Job | Campaign work |
 |---|---|
 | Nightly run (`gtm-nightly`) | Intake (sends, replies, bounces), awaiting-send check, exhaustion check, disposition grace, re-engagement, recycle. |
-| Weekend reconcile (`gtm-reconcile`) | Intake, awaiting-send check and exhaustion check only. |
+| Weekend reconcile (`gtm-reconcile`) | Intake, awaiting-send check, exhaustion check and disposition grace only. |
 | Follow-ups (`gtm-followups`) | Drafts and stages due follow-up touches. |
 | Approvals (`gtm-approvals`) | Reads gestures: approve, hold, positive, meeting, linkedin-sent, disp-*. Stages approved drafts. |
 

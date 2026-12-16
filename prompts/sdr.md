@@ -98,11 +98,11 @@ triggers that matter most for this seller; start there.
 | Competitor or peer move | Social proof and urgency | News, web search on the peer |
 | Planning cycle or seasonal window | Time-boxed budget decisions | Fiscal calendars, industry calendars |
 
-### Signal currency (the rule that has burned us)
+### Signal currency (the most common way a lead goes wrong)
 
 A trigger must be CURRENT, not merely true. Verify TWO things: (1) a dated EVENT has not already
 fully played out (conference ended, deal closed, executive departed, product shipped); (2) for any
-STANDING relationship (partnership, sponsorship, deal, campaign, role), establish its MOST RECENT
+STANDING relationship (partnership, integration, vendor contract, campaign, role), establish its MOST RECENT
 development and FORWARD status. A years-old, final-term, lapsed or unrenewed relationship is NOT a
 current why-now; note the latest development and status in `triggerSignal` so downstream can judge.
 When you cannot date or corroborate a trigger, say so in the record. A fresh general-but-REAL
