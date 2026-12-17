@@ -655,7 +655,7 @@ describe('Coordinator — comments are scoped to the operator allowlist', () => 
   });
 });
 
-// `request` labels: Linear does not put an author on a label, so with the allowlist set the Coordinator
+// `request` labels: a label carries no author on the issue itself, so with the allowlist set the Coordinator
 // reads the issue history (attribution.ts) and leaves alone a request no operator asked for.
 describe('Coordinator — request labels are attributed under the operator allowlist', () => {
   const OP_ID = '6f1c2a3b-4d5e-4f60-8a7b-9c0d1e2f3a4b';
@@ -765,6 +765,7 @@ describe('Coordinator — operator labels are attributed under the operator allo
     for (const fn of Object.values(linearMocks)) fn.mockReset();
     linearMocks.ensureWorkflowStates.mockResolvedValue({});
     linearMocks.ensureLabels.mockResolvedValue({});
+    linearMocks.getViewer.mockResolvedValue({ id: 'engine-id', email: null });
   });
   afterEach(() => {
     delete process.env.LINEAR_API_KEY;
@@ -820,5 +821,88 @@ describe('Coordinator — operator labels are attributed under the operator allo
     await open.init();
     await open.listSignals();
     expect(linearMocks.getIssueAttribution).not.toHaveBeenCalled();
+  });
+});
+
+// A move to the Approved column: under the allowlist it counts only when an operator made it, or the engine
+// made it to mirror an operator's approval.
+describe('Coordinator — moves to Approved are attributed under the operator allowlist', () => {
+  const OP_ID = '6f1c2a3b-4d5e-4f60-8a7b-9c0d1e2f3a4b';
+  type Person = { id: string; email: string | null };
+  const op: Person = { id: OP_ID, email: null };
+  const stranger: Person = { id: 'not-listed', email: 'robin@elsewhere.example' };
+  const engine: Person = { id: 'engine-id', email: null };
+  const APPROVED = [{ id: 'lb_app', name: 'approved' }];
+  const card = (labels: Array<{ id: string; name: string }> = []) =>
+    ({ id: 'i1', identifier: 'GTM-1', title: 'Northwind Labs', stateName: 'Approved', stateType: 'started', labels, comments: [] });
+  const moved = (by: Person | null, to = 'Approved', at = '2026-01-02T00:00:00Z') =>
+    ({ createdAt: at, actor: by, addedLabelIds: [], updatedDescription: false, descriptionEditors: [], titleChanged: false, toStateName: to });
+  const history = (entries: unknown[], creator: Person = stranger) => ({ creator, labels: APPROVED, complete: true, history: entries });
+
+  function makeCoordinator(operators: string[]): Coordinator {
+    return new Coordinator({ ...loadConfig(), linearTeamId: 'team_test', operatorLinearUsers: operators });
+  }
+  beforeEach(() => {
+    process.env.LINEAR_API_KEY = 'test-key';
+    for (const fn of Object.values(linearMocks)) fn.mockReset();
+    linearMocks.ensureWorkflowStates.mockResolvedValue({});
+    linearMocks.ensureLabels.mockResolvedValue({});
+    linearMocks.getViewer.mockResolvedValue(engine);
+  });
+  afterEach(() => {
+    delete process.env.LINEAR_API_KEY;
+  });
+
+  async function read(entries: unknown[], labels: Array<{ id: string; name: string }> = []) {
+    linearMocks.listTeamIssuesWithSignals.mockResolvedValue([card(labels)]);
+    linearMocks.getIssueAttribution.mockResolvedValue(history(entries));
+    const coord = makeCoordinator([OP_ID]);
+    await coord.init();
+    const [issue] = await coord.listSignals();
+    return { issue: issue!, coord };
+  }
+
+  it('the last move into Approved decides: an operator\'s counts, a stranger\'s does not', async () => {
+    expect((await read([moved(op)])).issue.approvedMove).toEqual({ attributed: true });
+    const { issue } = await read([moved(op, 'Approved', '2026-01-01T00:00:00Z'), moved(stranger, 'Held', '2026-01-02T00:00:00Z'), moved(stranger, 'Approved', '2026-01-03T00:00:00Z')]);
+    expect(issue.approvedMove).toEqual({ attributed: false, reason: expect.stringContaining('moved to Approved by someone not in') });
+  });
+
+  it('the engine mirroring an operator\'s approval counts, for the move and for its `approved` label', async () => {
+    const mirror = { ...moved(engine), addedLabelIds: ['lb_app'] };
+    const { issue, coord } = await read([mirror], APPROVED);
+    expect(issue.approvedMove).toEqual({ attributed: true });
+    expect(issue.unattributedLabels).toBeUndefined();
+    expect(coord.gaps.some((g) => /label not acted on/.test(g.message))).toBe(false);
+  });
+
+  it('a move by an integration with no user, or a history read failure, does not count', async () => {
+    expect((await read([moved(null)])).issue.approvedMove?.attributed).toBe(false);
+    linearMocks.listTeamIssuesWithSignals.mockResolvedValue([card()]);
+    linearMocks.getIssueAttribution.mockRejectedValue(new Error('linear 500'));
+    const coord = makeCoordinator([OP_ID]);
+    await coord.init();
+    const [issue] = await coord.listSignals();
+    expect(issue!.approvedMove).toEqual({ attributed: false, reason: expect.stringContaining('linear 500') });
+  });
+
+  it('a card created in Approved counts as its creator\'s', async () => {
+    linearMocks.listTeamIssuesWithSignals.mockResolvedValue([card()]);
+    linearMocks.getIssueAttribution.mockResolvedValue(history([], op));
+    const coord = makeCoordinator([OP_ID]);
+    await coord.init();
+    const [issue] = await coord.listSignals();
+    expect(issue!.approvedMove).toEqual({ attributed: true });
+  });
+
+  it('the engine\'s `request` and other non-mirrored labels still need an operator', async () => {
+    const LABELS = [{ id: 'lb_pos', name: 'positive' }];
+    linearMocks.listTeamIssuesWithSignals.mockResolvedValue([{ ...card(LABELS), stateName: 'In Sequence' }]);
+    linearMocks.getIssueAttribution.mockResolvedValue({ creator: stranger, labels: LABELS, complete: true, history: [{ ...moved(engine, 'In Sequence'), addedLabelIds: ['lb_pos'] }] });
+    const coord = makeCoordinator([OP_ID]);
+    await coord.init();
+    const [issue] = await coord.listSignals();
+    expect(issue!.unattributedLabels).toEqual(['positive']);
+    expect(issue!.approvedMove).toBeUndefined();
   });
 });

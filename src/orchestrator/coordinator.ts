@@ -34,7 +34,7 @@ import {
 import { getContactTicketId, setContactTicketId } from '../integrations/supabase';
 import { DISPOSITION_GESTURE_LABELS } from './disposition';
 import { scopeCommentsToOperators } from './gesture';
-import { labelAttribution, ATTRIBUTED_GESTURE_LABELS, type IssueAttribution } from './attribution';
+import { labelAttribution, stateAttribution, ATTRIBUTED_GESTURE_LABELS, type IssueAttribution } from './attribution';
 import { gap, errMsg } from '../pipeline/util';
 
 /** The ticket lifecycle — created on the team if missing. 'Approved' and 'Held' are the operator's
@@ -264,39 +264,45 @@ export class Coordinator {
   }
 
   /**
-   * With GTM_OPERATOR_LINEAR_USERS set, mark the operator labels (ATTRIBUTED_GESTURE_LABELS) on each issue that
-   * no listed operator added, so the gesture readers skip them (attribution.ts gestureLabelNames). The label
-   * list itself is not changed: callers write it back with setLabels, and a dropped label must stay on the
-   * ticket. Each mark is reported once as a gap. A ticket whose history cannot be read has all its operator
-   * labels marked. Without the list, issues pass through unchanged.
+   * With GTM_OPERATOR_LINEAR_USERS set, check who put each card's operator labels (ATTRIBUTED_GESTURE_LABELS) on
+   * it and, for a card in the Approved column, who moved it there. Labels no listed operator added are marked
+   * (`unattributedLabels`) so the gesture readers skip them (attribution.ts gestureLabelNames); the label list
+   * itself is not changed, because callers write it back with setLabels and a dropped label must stay on the
+   * ticket. Each marked label is reported once as a gap. A card in Approved gets `approvedMove`, which
+   * decisionFor reads. The engine's own `approved` label and move to Approved count, since approvals.ts writes
+   * them only to mirror an operator's approval. A ticket whose history cannot be read gets every check
+   * refused. Without the list, issues pass through unchanged.
    */
   private async scopeGestureLabels(issues: TeamIssueSignal[]): Promise<TeamIssueSignal[]> {
     const operators = this.config.operatorLinearUsers ?? [];
     if (operators.length === 0) return issues;
     const watched = new Set<string>(ATTRIBUTED_GESTURE_LABELS);
+    let engine: string[] | null = null;
     const out: TeamIssueSignal[] = [];
     for (const issue of issues) {
       const present = [...new Set(issue.labels.map((l) => l.name.toLowerCase()).filter((n) => watched.has(n)))];
-      if (present.length === 0) {
+      const inApproved = issue.stateName === 'Approved';
+      if (present.length === 0 && !inApproved) {
         out.push(issue);
         continue;
       }
-      const unattributed: string[] = [];
+      engine ??= await this.engineIdentity();
       const reasons = new Map<string, string>();
+      let approvedMove: { attributed: boolean; reason?: string } | undefined;
       try {
         const history = await this.issueHistory(issue.id);
         for (const name of present) {
-          const verdict = labelAttribution(history, name, operators, { checkEdits: false });
-          if (!verdict.ok) {
-            unattributed.push(name);
-            reasons.set(name, verdict.reason);
-          }
+          const verdict = labelAttribution(history, name, operators, { checkEdits: false, engine, engineAdds: name === 'approved' });
+          if (!verdict.ok) reasons.set(name, verdict.reason);
+        }
+        if (inApproved) {
+          const verdict = stateAttribution(history, 'Approved', operators, engine);
+          approvedMove = verdict.ok ? { attributed: true } : { attributed: false, reason: verdict.reason };
         }
       } catch (e) {
-        for (const name of present) {
-          unattributed.push(name);
-          reasons.set(name, `its history could not be read: ${errMsg(e)}`);
-        }
+        const why = `its history could not be read: ${errMsg(e)}`;
+        for (const name of present) reasons.set(name, why);
+        if (inApproved) approvedMove = { attributed: false, reason: why };
       }
       for (const [name, reason] of reasons) {
         const key = `${issue.id}|${name}`;
@@ -304,7 +310,11 @@ export class Coordinator {
         this.reportedDrops.add(key);
         this.gaps.push(gap('coordinator', `[${issue.identifier}] \`${name}\` label not acted on: ${reason}`));
       }
-      out.push(unattributed.length > 0 ? { ...issue, unattributedLabels: unattributed } : issue);
+      out.push({
+        ...issue,
+        ...(reasons.size > 0 ? { unattributedLabels: [...reasons.keys()] } : {}),
+        ...(approvedMove ? { approvedMove } : {}),
+      });
     }
     return out;
   }

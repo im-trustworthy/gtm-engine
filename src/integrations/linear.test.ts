@@ -21,19 +21,20 @@ beforeEach(() => {
 describe('getIssueAttribution', () => {
   it('maps history entries and follows the cursor to the end', async () => {
     fetchMock
-      .mockResolvedValueOnce(page([{ createdAt: '2026-01-03T00:00:00Z', actor: OP, addedLabelIds: null, updatedDescription: true, descriptionUpdatedBy: [OP], fromTitle: null, toTitle: null }], true, 'c1'))
+      .mockResolvedValueOnce(page([{ createdAt: '2026-01-03T00:00:00Z', actor: OP, addedLabelIds: null, updatedDescription: true, descriptionUpdatedBy: [OP], fromTitle: null, toTitle: null, toState: { name: 'Approved' } }], true, 'c1'))
       .mockResolvedValueOnce(page([{ createdAt: '2026-01-02T00:00:00Z', updatedAt: '2026-01-04T00:00:00Z', actor: null, addedLabelIds: ['lb_req'], updatedDescription: null, descriptionUpdatedBy: null, fromTitle: 'a', toTitle: 'b' }], false));
     const a = await getIssueAttribution('iss_1');
     expect(a.complete).toBe(true);
     expect(a.creator).toEqual(OP);
     expect(a.labels).toEqual([{ id: 'lb_req', name: 'request' }]);
     expect(a.history).toEqual([
-      { createdAt: '2026-01-03T00:00:00Z', updatedAt: '2026-01-03T00:00:00Z', actor: OP, addedLabelIds: [], updatedDescription: true, descriptionEditors: [OP], titleChanged: false },
-      { createdAt: '2026-01-02T00:00:00Z', updatedAt: '2026-01-04T00:00:00Z', actor: null, addedLabelIds: ['lb_req'], updatedDescription: false, descriptionEditors: [], titleChanged: true },
+      { createdAt: '2026-01-03T00:00:00Z', updatedAt: '2026-01-03T00:00:00Z', actor: OP, addedLabelIds: [], updatedDescription: true, descriptionEditors: [OP], titleChanged: false, toStateName: 'Approved' },
+      { createdAt: '2026-01-02T00:00:00Z', updatedAt: '2026-01-04T00:00:00Z', actor: null, addedLabelIds: ['lb_req'], updatedDescription: false, descriptionEditors: [], titleChanged: true, toStateName: null },
     ]);
     const second = JSON.parse(fetchMock.mock.calls[1]![1].body);
     expect(second.variables).toEqual({ id: 'iss_1', after: 'c1' });
     expect(second.query).toMatch(/history\(first: 50, after: \$after\)/);
+    expect(second.query).toMatch(/toState \{ name \}/);
   });
 
   it('stops at the cap and reports the history as incomplete', async () => {

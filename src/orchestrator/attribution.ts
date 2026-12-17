@@ -1,8 +1,12 @@
-// Who put a label on a ticket. With GTM_OPERATOR_LINEAR_USERS set, an operator label counts only when a listed
-// operator added it (or created the ticket with it). For a `request` or `intake` ticket, whose description is
-// what the engine acts on, nobody outside the list may have changed the title or description since either.
-// Edits by the engine's own Linear user are allowed, because the engine edits its tickets (lead dossiers,
-// revealed names); the engine never adds an operator label, so it never counts as the one who added one.
+// Who put a label on a ticket, or moved it to a column. With GTM_OPERATOR_LINEAR_USERS set, an operator label
+// or a move to Approved counts only when a listed operator made it (or created the ticket that way). For a
+// `request` or `intake` ticket, whose description is what the engine acts on, nobody outside the list may have
+// changed the title or description since either.
+//
+// The engine's own Linear user is trusted in two narrow ways. Its title and description edits are allowed (it
+// writes lead dossiers and revealed names). And its `approved` label and move to Approved count, because the
+// engine writes those only to mirror an approval it has already accepted from an operator (approvals.ts). It
+// never adds `request`, `intake` or `run-now`, so for those labels it is never the one who added them.
 //
 // The facts come from Linear's issue history (`getIssueAttribution` in src/integrations/linear.ts). This
 // file only judges them.
@@ -28,6 +32,8 @@ export interface IssueHistoryEntry {
   descriptionEditors: HistoryPerson[];
   /** The entry changed the title. */
   titleChanged: boolean;
+  /** The column the entry moved the card to, if it moved it. */
+  toStateName?: string | null;
 }
 
 export interface IssueAttribution {
@@ -73,6 +79,8 @@ export interface AttributionOptions {
   /** Refuse unless a history entry added the label, instead of falling back to the ticket's creator. For a
    *  label read from an update event, which must have been added by an update. */
   requireAddEntry?: boolean;
+  /** The engine writes this label itself to mirror an operator's decision, so its own additions count too. */
+  engineAdds?: boolean;
 }
 
 /**
@@ -104,7 +112,7 @@ export function labelAttribution(
   );
   if (!lastAdd && opts.requireAddEntry) return { ok: false, reason: `Linear's history does not show who added the \`${labelName}\` label` };
   const adder = lastAdd ? lastAdd.actor : a.creator;
-  if (!listed(adder, operators)) {
+  if (!listed(adder, opts.engineAdds ? [...operators, ...(opts.engine ?? [])] : operators)) {
     return { ok: false, reason: `the \`${labelName}\` label was added by someone not in GTM_OPERATOR_LINEAR_USERS` };
   }
   if (opts.checkEdits === false) return { ok: true };
@@ -117,6 +125,32 @@ export function labelAttribution(
     if (people.some((p) => !listed(p, editors))) {
       return { ok: false, reason: `the title or description was changed after the \`${labelName}\` label by someone not in GTM_OPERATOR_LINEAR_USERS` };
     }
+  }
+  return { ok: true };
+}
+
+/**
+ * Whether the card's last move into the `stateName` column was made by someone in `operators`, or by the
+ * engine's own Linear user (`engine`), which moves a card to Approved only to mirror an operator's approval.
+ * With no history entry moving it there, the card was created in that column and the creator counts. Pure.
+ */
+export function stateAttribution(
+  a: IssueAttribution,
+  stateName: string,
+  operators: readonly string[],
+  engine: readonly string[] = [],
+): AttributionVerdict {
+  if (!a.complete) return { ok: false, reason: 'its history is too long to tell who moved it' };
+  const want = stateName.toLowerCase();
+  const lastMove = a.history
+    .filter((h) => (h.toStateName ?? '').toLowerCase() === want)
+    .reduce<IssueHistoryEntry | null>(
+      (best, h) => (best === null || at(h.updatedAt ?? h.createdAt) >= at(best.updatedAt ?? best.createdAt) ? h : best),
+      null,
+    );
+  const mover = lastMove ? lastMove.actor : a.creator;
+  if (!listed(mover, [...operators, ...engine])) {
+    return { ok: false, reason: `it was moved to ${stateName} by someone not in GTM_OPERATOR_LINEAR_USERS` };
   }
   return { ok: true };
 }

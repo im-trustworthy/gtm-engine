@@ -166,23 +166,29 @@ export interface IssueDecision {
  * Resolve an issue's net operator decision (comment is the most-intentional signal; else board state/label).
  *
  * `operatorsListed` (GTM_OPERATOR_LINEAR_USERS is set): the coordinator has already dropped other people's
- * comments and marked any `approved` label no listed operator added (gestureLabelNames skips it). The engine
- * does not check who moved a card, so an approval that only the Approved column shows comes back as
- * `unattributedApprove`: the caller reports it and does nothing. A hold from the board still counts, whoever
- * set it (holding is the safe direction). Exported for testing.
+ * comments, marked any `approved` label no listed operator added (gestureLabelNames skips it), and recorded on
+ * a card in Approved whether an operator moved it there (`approvedMove`). A move counts only when that record
+ * says so; otherwise an approval that only the column shows comes back as `unattributedApprove` with the
+ * reason, and the caller reports it and does nothing. A hold from the board still counts, whoever set it
+ * (holding is the safe direction). Exported for testing.
  */
-export function decisionFor(issue: TeamIssueSignal, operatorsListed = false): IssueDecision | { conflict: true } | { unattributedApprove: true } | null {
+export function decisionFor(issue: TeamIssueSignal, operatorsListed = false): IssueDecision | { conflict: true } | { unattributedApprove: true; reason: string } | null {
   const cmd = commandFromComments(issue.comments);
   if (cmd) return { decision: cmd.decision, via: 'comment', note: cmd.note };
 
   const labelNames = gestureLabelNames(issue);
   const labelApprove = labelNames.includes('approved');
-  const boardApprove = issue.stateName === 'Approved' || labelApprove;
+  const inApproved = issue.stateName === 'Approved';
+  // Under the allowlist the column counts only when the coordinator checked who moved the card there.
+  const stateApprove = inApproved && (!operatorsListed || issue.approvedMove?.attributed === true);
+  const boardApprove = inApproved || labelApprove;
   const boardHold = issue.stateName === 'Held' || labelNames.includes('hold');
   if (boardApprove && boardHold) return { conflict: true }; // contradictory board, no comment to break the tie
   if (boardApprove) {
-    if (operatorsListed && !labelApprove) return { unattributedApprove: true };
-    return { decision: 'approve', via: operatorsListed || issue.stateName !== 'Approved' ? 'label' : 'state', note: '' };
+    if (!stateApprove && !labelApprove) {
+      return { unattributedApprove: true, reason: issue.approvedMove?.reason ?? 'who moved it there was not checked' };
+    }
+    return { decision: 'approve', via: stateApprove ? 'state' : 'label', note: '' };
   }
   if (boardHold) return { decision: 'hold', via: issue.stateName === 'Held' ? 'state' : 'label', note: '' };
   return null;
@@ -777,7 +783,7 @@ export async function processApprovals(config: Config): Promise<ApprovalSummary>
       continue;
     }
     if ('unattributedApprove' in det) {
-      gaps.push(`[${issue.identifier}] moved to Approved without an approval the engine can attribute — not acted on: GTM_OPERATOR_LINEAR_USERS is set and the engine does not check who moves a card. Comment \`approve\`, or have a listed person add the \`approved\` label.`);
+      gaps.push(`[${issue.identifier}] in Approved but not acted on: ${det.reason}. Comment \`approve\`, or have a person in GTM_OPERATOR_LINEAR_USERS move the card or add the \`approved\` label.`);
       continue;
     }
 

@@ -33,11 +33,13 @@ coding agents changing the code.
    note that is not conditional (`parseApproveCommand`). When `GTM_OPERATOR_LINEAR_USERS` is set, the
    Coordinator drops every comment from anyone else before any reader sees it
    (`scopeCommentsToOperators`), so read comments through the Coordinator, never straight from
-   `src/integrations/linear.ts`. Under that list an operator label counts only if the issue history
-   shows a listed operator added it (`src/orchestrator/attribution.ts`): the Coordinator marks the
-   others on `listSignals` (readers use `gestureLabelNames`, never `issue.labels`, to decide), drops
-   unattributed `request` tickets, and checks `intake`; the webhook checks `run-now`. `hold` holds
-   from anyone, and a move to the Approved column alone is reported, not acted on.
+   `src/integrations/linear.ts`. Under that list an operator label or a move to Approved counts only
+   if the issue history shows a listed operator made it (`src/orchestrator/attribution.ts`): the
+   Coordinator marks the others on `listSignals` (readers use `gestureLabelNames`, never
+   `issue.labels`, to decide; `decisionFor` reads `approvedMove`), drops unattributed `request`
+   tickets, and checks `intake`; the webhook checks `run-now`. The engine's own `approved` label and
+   move to Approved count, because approvals writes them only to mirror an operator's approval; it
+   must never add any other operator label. `hold` holds from anyone.
 6. **Least privilege.** Each agent's tools come from `wiringFor()` in `src/agents/tool-allowlist.ts`.
    The guardrail in `src/guardrails/index.ts` denies any tool whose name looks like sending,
    sequencing, purchasing or managing mailboxes, even when allowlisted, and blocks fetches to private

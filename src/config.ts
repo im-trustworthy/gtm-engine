@@ -50,10 +50,11 @@ export interface Config {
   operatorReviewEmail: string;
   /** Linear team the engine creates prospect tickets in. */
   linearTeamId: string;
-  /** Linear users whose comments count as operator gestures (GTM_OPERATOR_LINEAR_USERS), as lowercased
-   *  user ids or emails. Empty (the default) means any board member's comment counts. When it is set,
-   *  the coordinator drops every other author's comment unless it carries an agent heading, and a lead
-   *  approved only by its label or column is not acted on (Linear does not say who moved it). */
+  /** Linear users whose comments and labels count as operator gestures (GTM_OPERATOR_LINEAR_USERS), as
+   *  lowercased user ids or emails. Empty (the default) means anyone on the board counts. When it is set,
+   *  the coordinator drops every other author's comment unless it carries an agent heading, and an operator
+   *  label or a move to Approved counts only if the issue history shows a listed user made it
+   *  (orchestrator/attribution.ts). */
   operatorLinearUsers: string[];
 
   // ── Seller profile ──

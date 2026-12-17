@@ -2,7 +2,7 @@
 // changed the title or description since.
 
 import { describe, it, expect } from 'vitest';
-import { labelAttribution, gestureLabelNames, type IssueAttribution, type IssueHistoryEntry, type HistoryPerson } from './attribution';
+import { labelAttribution, gestureLabelNames, stateAttribution, type IssueAttribution, type IssueHistoryEntry, type HistoryPerson } from './attribution';
 
 const OP: HistoryPerson = { id: '6f1c2a3b-4d5e-4f60-8a7b-9c0d1e2f3a4b', email: null };
 const OP_BY_EMAIL: HistoryPerson = { id: 'some-other-id', email: 'Sam@Brightwater.example' };
@@ -114,5 +114,31 @@ describe('gestureLabelNames', () => {
     const labels = [{ name: 'Approved' }, { name: 'hold' }, { name: 'positive' }];
     expect(gestureLabelNames({ labels })).toEqual(['approved', 'hold', 'positive']);
     expect(gestureLabelNames({ labels, unattributedLabels: ['approved'] })).toEqual(['hold', 'positive']);
+  });
+});
+
+describe('stateAttribution', () => {
+  const move = (actor: HistoryPerson | null, to: string, createdAt: string) => entry({ createdAt, actor, toStateName: to });
+
+  it('the last move into the column decides, and the engine counts when passed', () => {
+    expect(stateAttribution(issue({ history: [move(OP, 'Approved', '2026-01-02T00:00:00Z')] }), 'Approved', TRUSTED)).toEqual({ ok: true });
+    const h = [move(OP, 'Approved', '2026-01-01T00:00:00Z'), move(STRANGER, 'approved', '2026-01-03T00:00:00Z')];
+    expect(stateAttribution(issue({ history: h }), 'Approved', TRUSTED)).toMatchObject({ ok: false, reason: expect.stringContaining('moved to Approved by someone not in') });
+    expect(stateAttribution(issue({ history: [move(ENGINE, 'Approved', '2026-01-02T00:00:00Z')] }), 'Approved', TRUSTED, ['engine-id'])).toEqual({ ok: true });
+    expect(stateAttribution(issue({ history: [move(ENGINE, 'Approved', '2026-01-02T00:00:00Z')] }), 'Approved', TRUSTED).ok).toBe(false);
+  });
+
+  it('with no move into the column, the creator counts; a long history refuses', () => {
+    expect(stateAttribution(issue({ creator: OP }), 'Approved', TRUSTED)).toEqual({ ok: true });
+    expect(stateAttribution(issue({ creator: STRANGER }), 'Approved', TRUSTED).ok).toBe(false);
+    expect(stateAttribution(issue({ creator: OP, complete: false }), 'Approved', TRUSTED).ok).toBe(false);
+  });
+});
+
+describe('labelAttribution — engineAdds', () => {
+  it('lets the engine\'s own addition count only when asked', () => {
+    const h = [addedBy(ENGINE)];
+    expect(labelAttribution(issue({ history: h }), 'request', TRUSTED, { checkEdits: false, engine: ['engine-id'], engineAdds: true })).toEqual({ ok: true });
+    expect(labelAttribution(issue({ history: h }), 'request', TRUSTED, { checkEdits: false, engine: ['engine-id'] }).ok).toBe(false);
   });
 });

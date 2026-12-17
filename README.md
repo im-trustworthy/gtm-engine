@@ -227,20 +227,19 @@ board (comma-separated; names are refused because anyone can change theirs). The
 comments from everyone else, for approvals, holds, outcomes, dispositions and requests alike, and
 still reads the agents' own comments, which start with a bold agent heading.
 
-A label counts only when the ticket's history in Linear shows that a listed person added it (or
-created the ticket with it). This covers `approved`, `positive`, `meeting`, `linkedin-sent`, the
-`disp-*` labels, `request`, `intake` and `run-now`. For a `request` or `intake` ticket, whose
-description is what the engine acts on, nobody else may have changed the title or description since
-either; edits the engine makes under its own Linear user are allowed. A label added by anyone else is
-left on the ticket, not acted on, and reported with the reason in the run's gaps (in the webhook
-service's log, for `run-now`). To use it, have a
-listed person remove the label and add it again. The same happens when the history cannot be read or
-runs past 250 entries. The engine reads each labelled ticket's history once per run.
+A label, or a move to the Approved column, counts only when the ticket's history in Linear shows that
+a listed person made it (or created the ticket that way). This covers `approved`, `positive`,
+`meeting`, `linkedin-sent`, the `disp-*` labels, `request`, `intake` and `run-now`. When the engine
+takes an approval from you, it adds `approved` and moves the card to Approved itself, so those count
+too. For a `request` or `intake` ticket, whose description is what the engine acts on, nobody else may
+have changed the title or description since either; edits the engine makes under its own Linear user
+are allowed. A label or move by anyone else is left as it is, not acted on, and reported with the
+reason in the run's gaps (in the webhook service's log, for `run-now`). To use it, have a listed person
+remove the label and add it again, or move the card out and back. The same happens when the history
+cannot be read or runs past 250 entries. The engine reads each such ticket's history once per run.
 
 `hold` is the exception: a `hold` label or the Held column holds whoever set it, because holding never
-sends or spends anything. The engine does not check who moves a card, so a move to Approved is not
-acted on by itself while the list is set: the run reports the ticket, and you approve with a comment
-or the `approved` label.
+sends or spends anything.
 
 The engine adds its own labels to explain where a ticket stands:
 

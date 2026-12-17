@@ -51,7 +51,7 @@ const historyPerson = (u: HistoryUser): { id: string | null; email: string | nul
 
 /**
  * Who created an issue, its current labels, and the history entries that matter for attribution: label
- * additions and title or description changes, each with the user who made it (src/orchestrator/attribution.ts
+ * additions, column moves and title or description changes, each with the user who made it (src/orchestrator/attribution.ts
  * judges them). Linear pages history newest first; this reads up to `maxEntries` and sets `complete: false`
  * when there is more. Throws when the issue cannot be read.
  */
@@ -69,6 +69,7 @@ export async function getIssueAttribution(
     updatedDescription: boolean;
     descriptionEditors: Array<{ id: string | null; email: string | null }>;
     titleChanged: boolean;
+    toStateName: string | null;
   }>;
   complete: boolean;
 }> {
@@ -86,6 +87,7 @@ export async function getIssueAttribution(
           descriptionUpdatedBy?: Array<{ id?: string | null; email?: string | null }> | null;
           fromTitle?: string | null;
           toTitle?: string | null;
+          toState?: { name?: string | null } | null;
         }>;
         pageInfo: { hasNextPage: boolean; endCursor?: string | null };
       };
@@ -103,7 +105,7 @@ export async function getIssueAttribution(
            creator { id email }
            labels { nodes { id name } }
            history(first: 50, after: $after) {
-             nodes { createdAt updatedAt actor { id email } addedLabelIds updatedDescription descriptionUpdatedBy { id email } fromTitle toTitle }
+             nodes { createdAt updatedAt actor { id email } addedLabelIds updatedDescription descriptionUpdatedBy { id email } fromTitle toTitle toState { name } }
              pageInfo { hasNextPage endCursor }
            }
          }
@@ -122,6 +124,7 @@ export async function getIssueAttribution(
         updatedDescription: Boolean(n.updatedDescription),
         descriptionEditors: (n.descriptionUpdatedBy ?? []).map((u) => historyPerson(u)).filter((p): p is { id: string | null; email: string | null } => p !== null),
         titleChanged: n.fromTitle != null || n.toTitle != null,
+        toStateName: n.toState?.name ?? null,
       });
     }
     const { hasNextPage, endCursor } = data.issue.history.pageInfo;
@@ -371,6 +374,9 @@ export interface TeamIssueSignal {
   /** Set by the Coordinator under GTM_OPERATOR_LINEAR_USERS: lowercased names of operator labels on this issue
    *  that no listed operator added. Readers skip them (gestureLabelNames); `labels` itself is left whole. */
   unattributedLabels?: string[];
+  /** Set by the Coordinator under GTM_OPERATOR_LINEAR_USERS on a card in the Approved column: whether a listed
+   *  operator (or the engine, mirroring an operator's decision) moved it there, and why not. */
+  approvedMove?: { attributed: boolean; reason?: string };
 }
 
 /**
