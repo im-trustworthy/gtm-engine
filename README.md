@@ -211,8 +211,8 @@ loosely on purpose: any comment that starts with a hold keyword holds the lead.
 | Give the SDRs leads to check | `intake` | Title the ticket "Signal report" and paste the leads into its description |
 | Start a run now (webhook service) | `run-now` | |
 
-`npm run setup:linear` creates every label above except `positive` and `meeting`; add those two in
-Linear once if you want to use them as labels.
+`npm run setup:linear` creates every label above. If you set up the board before it did, run it again
+to add `positive` and `meeting`; labels that already exist are left alone.
 
 The webhook service takes `run-now` off the ticket once the run starts, so a later edit to that
 ticket does not start another run; add the label again to run again. With `GTM_OPERATOR_LINEAR_USERS`

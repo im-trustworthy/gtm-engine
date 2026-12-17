@@ -9,7 +9,7 @@ vi.mock('../integrations/linear', async (importOriginal) => {
   return { ...actual, ...linearMocks };
 });
 
-import { boardSpec, formatTeams, INTAKE_LABEL, listTeams, runNowLabel } from './linear';
+import { boardSpec, formatTeams, INTAKE_LABEL, listTeams, OUTCOME_LABELS, runNowLabel } from './linear';
 import { Coordinator } from '../orchestrator/coordinator';
 import { loadConfig } from '../config';
 
@@ -25,9 +25,18 @@ describe('boardSpec', () => {
     expect(new Set(labels.map((l) => l.name)).size).toBe(labels.length);
   });
 
-  it('includes the operator gesture labels, the intake label and the run-now label', () => {
+  it('includes the operator gesture labels, the outcome labels, the intake label and the run-now label', () => {
     const names = boardSpec().labels.map((l) => l.name);
-    for (const n of ['approved', 'hold', 'request', INTAKE_LABEL.name, 'run-now']) expect(names).toContain(n);
+    for (const n of ['approved', 'hold', 'request', 'positive', 'meeting', INTAKE_LABEL.name, 'run-now']) expect(names).toContain(n);
+    expect(OUTCOME_LABELS.map((l) => l.name)).toEqual(['positive', 'meeting']);
+  });
+
+  it('creates the operator-only labels here, not in the nightly run, which never writes them', async () => {
+    process.env.LINEAR_API_KEY = 'lin_test_placeholder';
+    const coordinator = new Coordinator({ ...loadConfig(), linearTeamId: 'team-placeholder' });
+    await coordinator.init();
+    const ensuredLabels = ((linearMocks.ensureLabels.mock.calls[0] as unknown[])[1] as Array<{ name: string }>).map((l) => l.name);
+    for (const n of ['positive', 'meeting', INTAKE_LABEL.name, 'run-now']) expect(ensuredLabels).not.toContain(n);
   });
 
   it('names the run-now label the way the webhook reads it', () => {

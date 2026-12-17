@@ -81,7 +81,7 @@
   </section>
 
   <p class="footer">
-    <code>positive</code> and <code>meeting</code> are read but not auto-created — add them yourself, or comment &ldquo;positive&rdquo; / &ldquo;meeting&rdquo;.
+    <code>npm run setup:linear</code> creates every label here, including <code>positive</code>, <code>meeting</code>, <code>intake</code> and <code>run-now</code>, which the nightly run never creates.
     A ticket labeled <code>run-now</code> starts an on-demand run when the webhook service is deployed (the label name is set by <code>GTM_RUN_NOW_LABEL</code>).
     Sort the <em>In Sequence</em> column by Priority so cards that owe a send float to the top.
     The <code>linkedin</code> channel tag (which channel a card is worked on) is different from the <code>linkedin-sent</code> action gesture.
@@ -94,8 +94,8 @@
     g1: [
       ["approved","#4cb782","Records the approval; Phase B/C stages the draft into your Gmail; card → Staged.","also: Approved column / comment “approve”"],
       ["hold","#e2483d","Records a hold and stops any live campaign; posts a held note.","also: Held column / comment “hold”"],
-      ["positive","#57b894","Logs a positive reply to the learning loop; lifecycle → positive (stops follow-ups).","not auto-created"],
-      ["meeting","#26a269","Logs a booked meeting; lifecycle → meeting (stops follow-ups); outranks positive.","not auto-created"],
+      ["positive","#57b894","Logs a positive reply to the learning loop; lifecycle → positive (stops follow-ups).","also: comment “positive” / “interested”"],
+      ["meeting","#26a269","Logs a booked meeting; lifecycle → meeting (stops follow-ups); outranks positive.","also: comment “meeting” / “booked” / “demo”"],
       ["linkedin-sent","#0a66c2","Declares a LinkedIn send → ignites the cadence (once), flips the draft to sent, card → In Sequence, starts follow-ups.",""],
       ["request","#9b59b6","Ad-hoc ask lane; the PM fulfills it then removes the label. A live lead card stays put; a standalone ticket closes to Done.",""],
       ["intake","#95a2b3","On a ticket titled “Signal report”: its description goes to the SDRs on the next run as leads to verify.",""],

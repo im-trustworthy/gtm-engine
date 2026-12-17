@@ -221,7 +221,7 @@ keyword. The approvals job reads them hourly on weekdays; the newest comment win
 | `request` | Any ticket | Ask the PM an ad-hoc question; it answers and removes the label. |
 | `run-now` | Any ticket | Start an on-demand run through the webhook service (`GTM_RUN_NOW_LABEL`). |
 
-`positive` and `meeting` are read but not created automatically; add them in Linear once.
+`npm run setup:linear` creates every label in this table; the nightly run creates only the labels the engine writes.
 
 ## Labels the engine sets
 

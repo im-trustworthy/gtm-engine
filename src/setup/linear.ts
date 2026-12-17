@@ -4,9 +4,9 @@
 //   npm run setup:linear -- --dry-run  print the states and labels the engine expects, change nothing
 //
 // The nightly run (Coordinator.init in src/orchestrator/coordinator.ts) also ensures the workflow states and the
-// labels the engine writes on start-up, but not `intake` or the run-now label: only this script creates those.
-// It also lets you see the board before the first run and arrange the columns the way you like.
-// docs/linear-labels.html explains each label. `positive` and `meeting` are read but created by neither.
+// labels the engine writes on start-up, but not the labels only the operator adds (`positive`, `meeting`,
+// `intake` and the run-now label): only this script creates those. It also lets you see the board before the
+// first run and arrange the columns the way you like. docs/linear-labels.html explains each label.
 
 import 'dotenv/config';
 import { pathToFileURL } from 'node:url';
@@ -23,6 +23,13 @@ import {
   STAGED_LABEL,
   WORKFLOW_STATES,
 } from '../orchestrator/coordinator';
+
+/** The outcome labels the operator adds to a lead card when a prospect replies with interest or books a meeting
+ *  (approvals.ts outcomeGestureFor; `meeting` outranks `positive`). The engine only reads them. */
+export const OUTCOME_LABELS: LabelSpec[] = [
+  { name: 'positive', color: '#57b894' },
+  { name: 'meeting', color: '#26a269' },
+];
 
 /** The label intake tickets carry. The nightly intake step reads the one whose title contains "signal report"
  *  and hands its description to the SDRs as leads to verify. */
@@ -55,6 +62,7 @@ export function boardSpec(): BoardSpec {
       ...DISPOSITION_LABELS,
       ...CHANNEL_LABELS,
       LINKEDIN_SENT_LABEL,
+      ...OUTCOME_LABELS,
       INTAKE_LABEL,
       runNowLabel(),
     ]),
