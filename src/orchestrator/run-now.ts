@@ -4,7 +4,8 @@
 // the webhook latches the ticket and takes the label off. Later events on that ticket are ignored until one
 // arrives without the label; adding the label again is then a new request.
 
-import { getIssueLabelIds, setIssueLabels } from '../integrations/linear';
+import { getIssueLabelIds, setIssueLabels, getIssueAttribution } from '../integrations/linear';
+import { labelAttribution, type AttributionVerdict, type IssueAttribution } from './attribution';
 
 export interface RunNowMatch {
   isIssue: boolean;
@@ -88,4 +89,31 @@ export async function clearRunNowLabel(
   if (keep.length === current.length) return 'absent';
   await api.setIssueLabels(issueId, keep.map((l) => l.id));
   return 'removed';
+}
+
+/**
+ * Under GTM_OPERATOR_LINEAR_USERS: whether a listed operator added the run-now label. A Linear Issue webhook
+ * does not name who made the change, so this reads the ticket's history. On an update event the label must
+ * have been added by a history entry; on a create event it can be the creator's. Fails closed: a history
+ * that cannot be read refuses the run. With no list, every label is accepted.
+ */
+export async function runNowAttribution(
+  issueId: string,
+  action: string,
+  labelName: string,
+  labelId: string,
+  operators: readonly string[],
+  api: { getIssueAttribution: (id: string) => Promise<IssueAttribution> } = { getIssueAttribution },
+): Promise<AttributionVerdict> {
+  if (operators.length === 0) return { ok: true };
+  if (!issueId) return { ok: false, reason: 'the webhook did not name the ticket, so who added the label cannot be checked' };
+  try {
+    return labelAttribution(await api.getIssueAttribution(issueId), labelName, operators, {
+      checkEdits: false,
+      labelId,
+      requireAddEntry: action !== 'create',
+    });
+  } catch (e) {
+    return { ok: false, reason: `its history could not be read: ${e instanceof Error ? e.message : String(e)}` };
+  }
 }

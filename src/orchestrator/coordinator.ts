@@ -34,7 +34,7 @@ import {
 import { getContactTicketId, setContactTicketId } from '../integrations/supabase';
 import { DISPOSITION_GESTURE_LABELS } from './disposition';
 import { scopeCommentsToOperators } from './gesture';
-import { labelAttribution } from './attribution';
+import { labelAttribution, ATTRIBUTED_GESTURE_LABELS, type IssueAttribution } from './attribution';
 import { gap, errMsg } from '../pipeline/util';
 
 /** The ticket lifecycle — created on the team if missing. 'Approved' and 'Held' are the operator's
@@ -248,6 +248,67 @@ export class Coordinator {
     return v ? [v.id.toLowerCase(), ...(v.email ? [v.email.toLowerCase()] : [])] : [];
   }
 
+  /** Issue histories read this process, by issue id: each ticket's history is read once per run. */
+  private histories = new Map<string, Promise<IssueAttribution>>();
+  /** Label drops already reported, so a ticket read twice in one run is reported once. */
+  private reportedDrops = new Set<string>();
+
+  private issueHistory(issueId: string): Promise<IssueAttribution> {
+    let h = this.histories.get(issueId);
+    if (!h) {
+      h = getIssueAttribution(issueId);
+      this.histories.set(issueId, h);
+      h.catch(() => this.histories.delete(issueId)); // a failed read is retried by the next caller
+    }
+    return h;
+  }
+
+  /**
+   * With GTM_OPERATOR_LINEAR_USERS set, mark the operator labels (ATTRIBUTED_GESTURE_LABELS) on each issue that
+   * no listed operator added, so the gesture readers skip them (attribution.ts gestureLabelNames). The label
+   * list itself is not changed: callers write it back with setLabels, and a dropped label must stay on the
+   * ticket. Each mark is reported once as a gap. A ticket whose history cannot be read has all its operator
+   * labels marked. Without the list, issues pass through unchanged.
+   */
+  private async scopeGestureLabels(issues: TeamIssueSignal[]): Promise<TeamIssueSignal[]> {
+    const operators = this.config.operatorLinearUsers ?? [];
+    if (operators.length === 0) return issues;
+    const watched = new Set<string>(ATTRIBUTED_GESTURE_LABELS);
+    const out: TeamIssueSignal[] = [];
+    for (const issue of issues) {
+      const present = [...new Set(issue.labels.map((l) => l.name.toLowerCase()).filter((n) => watched.has(n)))];
+      if (present.length === 0) {
+        out.push(issue);
+        continue;
+      }
+      const unattributed: string[] = [];
+      const reasons = new Map<string, string>();
+      try {
+        const history = await this.issueHistory(issue.id);
+        for (const name of present) {
+          const verdict = labelAttribution(history, name, operators, { checkEdits: false });
+          if (!verdict.ok) {
+            unattributed.push(name);
+            reasons.set(name, verdict.reason);
+          }
+        }
+      } catch (e) {
+        for (const name of present) {
+          unattributed.push(name);
+          reasons.set(name, `its history could not be read: ${errMsg(e)}`);
+        }
+      }
+      for (const [name, reason] of reasons) {
+        const key = `${issue.id}|${name}`;
+        if (this.reportedDrops.has(key)) continue;
+        this.reportedDrops.add(key);
+        this.gaps.push(gap('coordinator', `[${issue.identifier}] \`${name}\` label not acted on: ${reason}`));
+      }
+      out.push(unattributed.length > 0 ? { ...issue, unattributedLabels: unattributed } : issue);
+    }
+    return out;
+  }
+
   /**
    * With GTM_OPERATOR_LINEAR_USERS set, keep only the tickets whose `labelName` label a listed operator added
    * and whose title and description nobody outside the list has changed since (attribution.ts has the rule).
@@ -266,7 +327,7 @@ export class Coordinator {
     const dropped: Array<{ issue: T; reason: string }> = [];
     for (const issue of issues) {
       try {
-        const verdict = labelAttribution(await getIssueAttribution(issue.id), labelName, operators, engine);
+        const verdict = labelAttribution(await this.issueHistory(issue.id), labelName, operators, { engine });
         if (verdict.ok) kept.push(issue);
         else dropped.push({ issue, reason: verdict.reason });
       } catch (e) {
@@ -333,15 +394,19 @@ export class Coordinator {
     return this.labels[name];
   }
 
-  /** List the team's issues with their state/labels/comments (approval-signal reading). */
+  /** List the team's issues with their state/labels/comments (approval-signal reading). Under
+   *  GTM_OPERATOR_LINEAR_USERS, comments from anyone else are dropped and operator labels no listed operator
+   *  added are marked unattributed (scopeGestureLabels). */
   async listSignals(): Promise<TeamIssueSignal[]> {
     if (!this.enabled) return [];
+    let issues: TeamIssueSignal[];
     try {
-      return (await listTeamIssuesWithSignals(this.config.linearTeamId, DECIDABLE_STATES)).map((i) => this.operatorComments(i));
+      issues = (await listTeamIssuesWithSignals(this.config.linearTeamId, DECIDABLE_STATES)).map((i) => this.operatorComments(i));
     } catch (e) {
       this.gaps.push(gap('coordinator', `listSignals failed: ${errMsg(e)}`));
       return [];
     }
+    return this.scopeGestureLabels(issues);
   }
 
   /** Replace an issue's label set — pass the union of current + new ids to ADD a label. Returns

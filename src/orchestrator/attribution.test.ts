@@ -2,7 +2,7 @@
 // changed the title or description since.
 
 import { describe, it, expect } from 'vitest';
-import { labelAttribution, type IssueAttribution, type IssueHistoryEntry, type HistoryPerson } from './attribution';
+import { labelAttribution, gestureLabelNames, type IssueAttribution, type IssueHistoryEntry, type HistoryPerson } from './attribution';
 
 const OP: HistoryPerson = { id: '6f1c2a3b-4d5e-4f60-8a7b-9c0d1e2f3a4b', email: null };
 const OP_BY_EMAIL: HistoryPerson = { id: 'some-other-id', email: 'Sam@Brightwater.example' };
@@ -72,9 +72,9 @@ describe('labelAttribution', () => {
 
   it('the engine\'s own edits after the label are allowed, but the engine adding the label is not an operator adding it', () => {
     const edit = [addedBy(OP), entry({ createdAt: '2026-01-03T00:00:00Z', actor: ENGINE, updatedDescription: true, descriptionEditors: [ENGINE] })];
-    expect(labelAttribution(issue({ history: edit }), 'request', TRUSTED, ['engine-id'])).toEqual({ ok: true });
+    expect(labelAttribution(issue({ history: edit }), 'request', TRUSTED, { engine: ['engine-id'] })).toEqual({ ok: true });
     expect(labelAttribution(issue({ history: edit }), 'request', TRUSTED).ok).toBe(false);
-    expect(labelAttribution(issue({ history: [addedBy(ENGINE)] }), 'request', TRUSTED, ['engine-id']).ok).toBe(false);
+    expect(labelAttribution(issue({ history: [addedBy(ENGINE)] }), 'request', TRUSTED, { engine: ['engine-id'] }).ok).toBe(false);
   });
 
   it('an edit merged into an entry that began before the label still counts when the entry was updated after it', () => {
@@ -92,5 +92,27 @@ describe('labelAttribution', () => {
   it('refuses when the label is gone or the history is too long to read', () => {
     expect(labelAttribution(issue({ labels: [] }), 'request', TRUSTED)).toMatchObject({ ok: false, reason: expect.stringContaining('no longer has') });
     expect(labelAttribution(issue({ creator: OP, complete: false }), 'request', TRUSTED)).toMatchObject({ ok: false, reason: expect.stringContaining('too long') });
+  });
+});
+
+describe('labelAttribution — gesture labels', () => {
+  it('with checkEdits off only the adder matters', () => {
+    const h = [addedBy(OP), entry({ createdAt: '2026-01-03T00:00:00Z', actor: STRANGER, updatedDescription: true, descriptionEditors: [STRANGER] })];
+    expect(labelAttribution(issue({ history: h }), 'request', TRUSTED, { checkEdits: false })).toEqual({ ok: true });
+    expect(labelAttribution(issue({ history: [addedBy(STRANGER)] }), 'request', TRUSTED, { checkEdits: false }).ok).toBe(false);
+  });
+
+  it('can match the label by id when its name differs', () => {
+    const renamed = issue({ labels: [{ id: LABEL.id, name: 'go' }], history: [addedBy(OP)] });
+    expect(labelAttribution(renamed, 'run-now', TRUSTED, { labelId: LABEL.id })).toEqual({ ok: true });
+    expect(labelAttribution(renamed, 'run-now', TRUSTED).ok).toBe(false);
+  });
+});
+
+describe('gestureLabelNames', () => {
+  it('drops the labels the Coordinator could not attribute, lowercased', () => {
+    const labels = [{ name: 'Approved' }, { name: 'hold' }, { name: 'positive' }];
+    expect(gestureLabelNames({ labels })).toEqual(['approved', 'hold', 'positive']);
+    expect(gestureLabelNames({ labels, unattributedLabels: ['approved'] })).toEqual(['hold', 'positive']);
   });
 });

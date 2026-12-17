@@ -47,6 +47,7 @@ import { errMsg, linkedinSearchUrl } from '../pipeline/util';
 import { parseDispositionKeyword, timeoutClockForGesture, type DispositionGesture } from './disposition';
 import { enactDisposition } from './disposition-enact';
 import { AGENT_HEADING, HOLD_CMD, POSITIVE_CMD, MEETING_CMD, LINKEDIN_SENT_CMD, parseApproveCommand } from './gesture';
+import { gestureLabelNames } from './attribution';
 
 type Decision = 'approve' | 'hold';
 
@@ -101,7 +102,7 @@ export function outcomeGestureFor(issue: TeamIssueSignal): 'positive' | 'meeting
     if (MEETING_CMD.test(body)) return 'meeting';
     if (POSITIVE_CMD.test(body)) return 'positive';
   }
-  const labels = issue.labels.map((l) => l.name.toLowerCase());
+  const labels = gestureLabelNames(issue);
   if (labels.includes('meeting')) return 'meeting';
   if (labels.includes('positive')) return 'positive';
   return null;
@@ -121,7 +122,7 @@ export function linkedinSentGestureFor(issue: TeamIssueSignal): boolean {
     const body = raw.replace(/^[*_`~\s]+/, '');
     if (LINKEDIN_SENT_CMD.test(body)) return true;
   }
-  return issue.labels.map((l) => l.name.toLowerCase()).includes('linkedin-sent');
+  return gestureLabelNames(issue).includes('linkedin-sent');
 }
 
 // ── Disposition gestures (close/timeout/multi-thread) — a THIRD axis on an exhausted card
@@ -148,7 +149,7 @@ export function dispositionGestureFor(issue: TeamIssueSignal, sinceIso?: string 
     const g = parseDispositionKeyword(raw);
     if (g) return g; // the newest gesture comment wins (close OR timeout[+override] OR multi-thread)
   }
-  const labels = issue.labels.map((l) => l.name.toLowerCase());
+  const labels = gestureLabelNames(issue);
   if (labels.includes('disp-close')) return { kind: 'close' };
   if (labels.includes('disp-multithread')) return { kind: 'multithread' };
   if (labels.includes('disp-timeout')) return { kind: 'timeout' }; // a label can't carry an override → default window
@@ -164,23 +165,24 @@ export interface IssueDecision {
 /**
  * Resolve an issue's net operator decision (comment is the most-intentional signal; else board state/label).
  *
- * `operatorsListed` (GTM_OPERATOR_LINEAR_USERS is set): the comments have already been narrowed to listed
- * authors by the coordinator, but a label or a column move carries no author the engine can read. A hold from
- * the board still counts (holding is the safe direction), while an approval that only the board shows comes
- * back as `unattributedApprove`: the caller reports it and does nothing, and the operator approves with a
- * comment instead. Exported for testing.
+ * `operatorsListed` (GTM_OPERATOR_LINEAR_USERS is set): the coordinator has already dropped other people's
+ * comments and marked any `approved` label no listed operator added (gestureLabelNames skips it). The engine
+ * does not check who moved a card, so an approval that only the Approved column shows comes back as
+ * `unattributedApprove`: the caller reports it and does nothing. A hold from the board still counts, whoever
+ * set it (holding is the safe direction). Exported for testing.
  */
 export function decisionFor(issue: TeamIssueSignal, operatorsListed = false): IssueDecision | { conflict: true } | { unattributedApprove: true } | null {
   const cmd = commandFromComments(issue.comments);
   if (cmd) return { decision: cmd.decision, via: 'comment', note: cmd.note };
 
-  const labelNames = issue.labels.map((l) => l.name.toLowerCase());
-  const boardApprove = issue.stateName === 'Approved' || labelNames.includes('approved');
+  const labelNames = gestureLabelNames(issue);
+  const labelApprove = labelNames.includes('approved');
+  const boardApprove = issue.stateName === 'Approved' || labelApprove;
   const boardHold = issue.stateName === 'Held' || labelNames.includes('hold');
   if (boardApprove && boardHold) return { conflict: true }; // contradictory board, no comment to break the tie
   if (boardApprove) {
-    if (operatorsListed) return { unattributedApprove: true };
-    return { decision: 'approve', via: issue.stateName === 'Approved' ? 'state' : 'label', note: '' };
+    if (operatorsListed && !labelApprove) return { unattributedApprove: true };
+    return { decision: 'approve', via: operatorsListed || issue.stateName !== 'Approved' ? 'label' : 'state', note: '' };
   }
   if (boardHold) return { decision: 'hold', via: issue.stateName === 'Held' ? 'state' : 'label', note: '' };
   return null;
@@ -775,7 +777,7 @@ export async function processApprovals(config: Config): Promise<ApprovalSummary>
       continue;
     }
     if ('unattributedApprove' in det) {
-      gaps.push(`[${issue.identifier}] approved on the board only — not acted on: GTM_OPERATOR_LINEAR_USERS is set and Linear does not say who set the label or column. Comment \`approve\` to approve.`);
+      gaps.push(`[${issue.identifier}] moved to Approved without an approval the engine can attribute — not acted on: GTM_OPERATOR_LINEAR_USERS is set and the engine does not check who moves a card. Comment \`approve\`, or have a listed person add the \`approved\` label.`);
       continue;
     }
 

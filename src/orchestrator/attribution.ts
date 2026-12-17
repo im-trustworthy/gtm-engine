@@ -1,8 +1,8 @@
-// Who put a label on a ticket. With GTM_OPERATOR_LINEAR_USERS set, a `request` or `intake` ticket is acted
-// on only when the board shows an operator asked for it: a listed operator added the label (or created the
-// ticket with it), and nobody outside the list has changed the title or description since. Edits by the
-// engine's own Linear user are allowed too, because the engine edits its tickets (lead dossiers, revealed
-// names); the engine never adds these two labels, so it never counts as the one who added them.
+// Who put a label on a ticket. With GTM_OPERATOR_LINEAR_USERS set, an operator label counts only when a listed
+// operator added it (or created the ticket with it). For a `request` or `intake` ticket, whose description is
+// what the engine acts on, nobody outside the list may have changed the title or description since either.
+// Edits by the engine's own Linear user are allowed, because the engine edits its tickets (lead dossiers,
+// revealed names); the engine never adds an operator label, so it never counts as the one who added one.
 //
 // The facts come from Linear's issue history (`getIssueAttribution` in src/integrations/linear.ts). This
 // file only judges them.
@@ -48,9 +48,37 @@ const at = (iso: string | undefined): number => {
 };
 
 /**
- * Whether the ticket's `labelName` label was added by someone in `operators` (lowercased ids/emails), and
- * every title or description change since was made by an operator or by `engine` (the engine's own Linear
- * user). Pure.
+ * The operator labels that make the engine act on a ticket (README "Working the board"). Under
+ * GTM_OPERATOR_LINEAR_USERS each counts only when a listed operator added it. `hold` is left out on purpose:
+ * a hold never sends or spends anything, so a hold from anyone still holds. `request`, `intake` and `run-now`
+ * are checked where they are read (Coordinator.listRequests, intake, the webhook).
+ */
+export const ATTRIBUTED_GESTURE_LABELS = ['approved', 'positive', 'meeting', 'linkedin-sent', 'disp-close', 'disp-timeout', 'disp-multithread'] as const;
+
+/** The lowercased label names a gesture reader may act on: every label except the ones the Coordinator could
+ *  not attribute to an operator. Write paths keep using `issue.labels`, so no label is ever removed from Linear. */
+export function gestureLabelNames(issue: { labels: Array<{ name: string }>; unattributedLabels?: readonly string[] }): string[] {
+  const skip = new Set(issue.unattributedLabels ?? []);
+  return issue.labels.map((l) => l.name.toLowerCase()).filter((n) => !skip.has(n));
+}
+
+export interface AttributionOptions {
+  /** The engine's own Linear user (lowercased id and email): its title and description edits are allowed. */
+  engine?: readonly string[];
+  /** Also refuse when someone outside the list changed the title or description after the label. For
+   *  `request` and `intake`, whose description is what the engine acts on. Default true. */
+  checkEdits?: boolean;
+  /** Match the label by this id as well as by name (the run-now label can be configured by id). */
+  labelId?: string;
+  /** Refuse unless a history entry added the label, instead of falling back to the ticket's creator. For a
+   *  label read from an update event, which must have been added by an update. */
+  requireAddEntry?: boolean;
+}
+
+/**
+ * Whether the ticket's `labelName` label was added by someone in `operators` (lowercased ids/emails), and,
+ * with `checkEdits`, whether every title or description change since was made by an operator or by the
+ * engine's own Linear user. Pure.
  *
  * The label counts from the LAST history entry that added it; if no entry did, it was on the ticket from
  * creation and counts as the creator's. Every title or description change whose entry was last updated at
@@ -62,10 +90,10 @@ export function labelAttribution(
   a: IssueAttribution,
   labelName: string,
   operators: readonly string[],
-  engine: readonly string[] = [],
+  opts: AttributionOptions = {},
 ): AttributionVerdict {
   const want = labelName.toLowerCase();
-  const label = a.labels.find((l) => l.name.toLowerCase() === want);
+  const label = a.labels.find((l) => l.name.toLowerCase() === want || (opts.labelId !== undefined && opts.labelId !== '' && l.id === opts.labelId));
   if (!label) return { ok: false, reason: `the ticket no longer has the \`${labelName}\` label` };
   if (!a.complete) return { ok: false, reason: 'its history is too long to tell who added the label' };
 
@@ -74,12 +102,14 @@ export function labelAttribution(
     (best, h) => (best === null || at(h.updatedAt ?? h.createdAt) >= at(best.updatedAt ?? best.createdAt) ? h : best),
     null,
   );
+  if (!lastAdd && opts.requireAddEntry) return { ok: false, reason: `Linear's history does not show who added the \`${labelName}\` label` };
   const adder = lastAdd ? lastAdd.actor : a.creator;
   if (!listed(adder, operators)) {
     return { ok: false, reason: `the \`${labelName}\` label was added by someone not in GTM_OPERATOR_LINEAR_USERS` };
   }
+  if (opts.checkEdits === false) return { ok: true };
   const since = lastAdd ? at(lastAdd.createdAt) : -Infinity;
-  const editors = [...operators, ...engine];
+  const editors = [...operators, ...(opts.engine ?? [])];
   for (const h of a.history) {
     if (!h.updatedDescription && !h.titleChanged) continue;
     if (at(h.updatedAt ?? h.createdAt) < since) continue;

@@ -5,7 +5,7 @@ import { describe, it, expect, vi } from 'vitest';
 
 vi.mock('../integrations/linear', () => ({ getIssueLabelIds: vi.fn(), setIssueLabels: vi.fn() }));
 
-import { RunNowLatch, clearRunNowLabel, decideRunNow, runNowMatch } from './run-now';
+import { RunNowLatch, clearRunNowLabel, decideRunNow, runNowAttribution, runNowMatch } from './run-now';
 
 const LABEL_ID = '0b9e7c1a-2d3f-4a5b-8c6d-7e8f9a0b1c2d';
 const issue = (o: { id?: string; labels?: string[]; labelIds?: string[]; type?: string } = {}) => ({
@@ -94,5 +94,41 @@ describe('clearRunNowLabel', () => {
   it('passes a Linear error to the caller', async () => {
     const a = { getIssueLabelIds: vi.fn().mockRejectedValue(new Error('linear 500')), setIssueLabels: vi.fn() };
     await expect(clearRunNowLabel('iss_1', 'run-now', '', a)).rejects.toThrow('linear 500');
+  });
+});
+
+describe('runNowAttribution', () => {
+  const OP = { id: '6f1c2a3b-4d5e-4f60-8a7b-9c0d1e2f3a4b', email: null };
+  const STRANGER = { id: 'not-listed', email: 'robin@elsewhere.example' };
+  const OPS = [OP.id];
+  const LABEL = { id: 'lb_run', name: 'run-now' };
+  const hist = (creator: typeof OP | typeof STRANGER, adds: Array<typeof OP | typeof STRANGER>) => ({
+    getIssueAttribution: async () => ({
+      creator, labels: [LABEL], complete: true,
+      history: adds.map((actor) => ({ createdAt: '2026-01-02T00:00:00Z', actor, addedLabelIds: [LABEL.id], updatedDescription: false, descriptionEditors: [], titleChanged: false })),
+    }),
+  });
+
+  it('accepts everything without the allowlist, without reading history', async () => {
+    const api = { getIssueAttribution: vi.fn() };
+    expect(await runNowAttribution('iss_1', 'update', 'run-now', '', [], api)).toEqual({ ok: true });
+    expect(api.getIssueAttribution).not.toHaveBeenCalled();
+  });
+
+  it('accepts a label an operator added, and refuses one a stranger added', async () => {
+    expect(await runNowAttribution('iss_1', 'update', 'run-now', '', OPS, hist(STRANGER, [OP]))).toEqual({ ok: true });
+    expect((await runNowAttribution('iss_1', 'update', 'run-now', '', OPS, hist(OP, [STRANGER]))).ok).toBe(false);
+  });
+
+  it('on an update, a label with no history entry is refused even when an operator created the ticket', async () => {
+    expect(await runNowAttribution('iss_1', 'update', 'run-now', '', OPS, hist(OP, []))).toMatchObject({ ok: false, reason: expect.stringContaining('does not show who added') });
+    expect(await runNowAttribution('iss_1', 'create', 'run-now', '', OPS, hist(OP, []))).toEqual({ ok: true });
+  });
+
+  it('matches the label by its configured id, and fails closed on a read error or a missing ticket id', async () => {
+    expect(await runNowAttribution('iss_1', 'update', 'go-now', 'lb_run', OPS, hist(STRANGER, [OP]))).toEqual({ ok: true });
+    const broken = { getIssueAttribution: async () => { throw new Error('linear 500'); } };
+    expect(await runNowAttribution('iss_1', 'update', 'run-now', '', OPS, broken)).toMatchObject({ ok: false, reason: expect.stringContaining('linear 500') });
+    expect((await runNowAttribution('', 'update', 'run-now', '', OPS, hist(OP, [OP]))).ok).toBe(false);
   });
 });

@@ -744,3 +744,81 @@ describe('Coordinator — request labels are attributed under the operator allow
     expect(linearMocks.getViewer).not.toHaveBeenCalled();
   });
 });
+
+// Operator labels on the board (approved, positive, meeting, linkedin-sent, disp-*): under the allowlist the
+// Coordinator marks the ones no listed operator added, and leaves the label list itself alone.
+describe('Coordinator — operator labels are attributed under the operator allowlist', () => {
+  const OP_ID = '6f1c2a3b-4d5e-4f60-8a7b-9c0d1e2f3a4b';
+  type Person = { id: string; email: string | null };
+  const op: Person = { id: OP_ID, email: null };
+  const stranger: Person = { id: 'not-listed', email: 'robin@elsewhere.example' };
+  const LABELS = [{ id: 'lb_app', name: 'approved' }, { id: 'lb_pos', name: 'positive' }, { id: 'lb_hold', name: 'hold' }];
+  const card = (labels = LABELS) => ({ id: 'i1', identifier: 'GTM-1', title: 'Northwind Labs', stateName: 'Ready for Review', stateType: 'started', labels, comments: [] });
+  const added = (by: Person, ids: string[]) =>
+    ({ createdAt: '2026-01-02T00:00:00Z', actor: by, addedLabelIds: ids, updatedDescription: false, descriptionEditors: [], titleChanged: false });
+
+  function makeCoordinator(operators: string[]): Coordinator {
+    return new Coordinator({ ...loadConfig(), linearTeamId: 'team_test', operatorLinearUsers: operators });
+  }
+  beforeEach(() => {
+    process.env.LINEAR_API_KEY = 'test-key';
+    for (const fn of Object.values(linearMocks)) fn.mockReset();
+    linearMocks.ensureWorkflowStates.mockResolvedValue({});
+    linearMocks.ensureLabels.mockResolvedValue({});
+  });
+  afterEach(() => {
+    delete process.env.LINEAR_API_KEY;
+  });
+
+  it('marks a label a stranger added, keeps the one an operator added, and never touches hold', async () => {
+    linearMocks.listTeamIssuesWithSignals.mockResolvedValue([card()]);
+    linearMocks.getIssueAttribution.mockResolvedValue({
+      creator: stranger, labels: LABELS, complete: true, history: [added(op, ['lb_app']), added(stranger, ['lb_pos', 'lb_hold'])],
+    });
+    const coord = makeCoordinator([OP_ID]);
+    await coord.init();
+    const [issue] = await coord.listSignals();
+    expect(issue!.unattributedLabels).toEqual(['positive']);
+    expect(issue!.labels).toEqual(LABELS); // written back by callers with setLabels, so never trimmed
+    expect(coord.gaps.filter((g) => /GTM-1\] `positive` label not acted on: the `positive` label was added by someone not in/.test(g.message))).toHaveLength(1);
+  });
+
+  it('reads each ticket\'s history once and reports each mark once, however often the board is read', async () => {
+    linearMocks.listTeamIssuesWithSignals.mockResolvedValue([card()]);
+    linearMocks.getIssueAttribution.mockResolvedValue({ creator: stranger, labels: LABELS, complete: true, history: [] });
+    const coord = makeCoordinator([OP_ID]);
+    await coord.init();
+    await coord.listSignals();
+    const [again] = await coord.listSignals();
+    expect(again!.unattributedLabels).toEqual(['approved', 'positive']);
+    expect(linearMocks.getIssueAttribution).toHaveBeenCalledTimes(1);
+    expect(coord.gaps.filter((g) => /label not acted on/.test(g.message))).toHaveLength(2);
+  });
+
+  it('a history read failure marks every operator label on the ticket', async () => {
+    linearMocks.listTeamIssuesWithSignals.mockResolvedValue([card()]);
+    linearMocks.getIssueAttribution.mockRejectedValue(new Error('linear 500'));
+    const coord = makeCoordinator([OP_ID]);
+    await coord.init();
+    const [issue] = await coord.listSignals();
+    expect(issue!.unattributedLabels).toEqual(['approved', 'positive']);
+    expect(coord.gaps.some((g) => /history could not be read: linear 500/.test(g.message))).toBe(true);
+  });
+
+  it('a ticket with no operator label, or no allowlist, needs no history read', async () => {
+    linearMocks.listTeamIssuesWithSignals.mockResolvedValue([card([{ id: 'lb_hold', name: 'hold' }]), { ...card(), id: 'i2', identifier: 'GTM-2' }]);
+    const listed = makeCoordinator([OP_ID]);
+    linearMocks.getIssueAttribution.mockResolvedValue({ creator: op, labels: LABELS, complete: true, history: [] });
+    await listed.init();
+    const out = await listed.listSignals();
+    expect(linearMocks.getIssueAttribution).toHaveBeenCalledTimes(1);
+    expect(linearMocks.getIssueAttribution).toHaveBeenCalledWith('i2');
+    expect(out.every((i) => i.unattributedLabels === undefined)).toBe(true); // the creator (an operator) added them
+
+    linearMocks.getIssueAttribution.mockClear();
+    const open = makeCoordinator([]);
+    await open.init();
+    await open.listSignals();
+    expect(linearMocks.getIssueAttribution).not.toHaveBeenCalled();
+  });
+});

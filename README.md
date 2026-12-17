@@ -215,7 +215,8 @@ loosely on purpose: any comment that starts with a hold keyword holds the lead.
 Linear once if you want to use them as labels.
 
 The webhook service takes `run-now` off the ticket once the run starts, so a later edit to that
-ticket does not start another run; add the label again to run again. If a run is already going, or
+ticket does not start another run; add the label again to run again. With `GTM_OPERATOR_LINEAR_USERS`
+set, only a listed person's `run-now` starts a run. If a run is already going, or
 the last one started less than `GTM_TRIGGER_COOLDOWN_MS` ago, the label stays on and nothing starts.
 
 ### Who can give commands
@@ -226,17 +227,20 @@ board (comma-separated; names are refused because anyone can change theirs). The
 comments from everyone else, for approvals, holds, outcomes, dispositions and requests alike, and
 still reads the agents' own comments, which start with a bold agent heading.
 
-A `request` or `intake` ticket counts only when the ticket's history in Linear shows that a listed
-person added the label (or created the ticket with it) and that nobody else has changed its title or
-description since. Edits the engine makes under its own Linear user are allowed. Any other `request` or
-`intake` ticket is left as it is and reported in the run's gaps, with the reason. To use it, have a
-listed person remove the label and add it again. A ticket whose history cannot be read, or runs past
-250 entries, is skipped the same way.
+A label counts only when the ticket's history in Linear shows that a listed person added it (or
+created the ticket with it). This covers `approved`, `positive`, `meeting`, `linkedin-sent`, the
+`disp-*` labels, `request`, `intake` and `run-now`. For a `request` or `intake` ticket, whose
+description is what the engine acts on, nobody else may have changed the title or description since
+either; edits the engine makes under its own Linear user are allowed. A label added by anyone else is
+left on the ticket, not acted on, and reported with the reason in the run's gaps (in the webhook
+service's log, for `run-now`). To use it, have a
+listed person remove the label and add it again. The same happens when the history cannot be read or
+runs past 250 entries. The engine reads each labelled ticket's history once per run.
 
-Linear does not record who moved a card, and the engine does not look up who added any other label,
-so while the list is set an `approved` label or a move to Approved is not acted on by itself: the run
-reports the ticket, and you approve it with a comment. A `hold` label or the Held column still holds.
-The other labels in the tables above are still read whoever added them.
+`hold` is the exception: a `hold` label or the Held column holds whoever set it, because holding never
+sends or spends anything. The engine does not check who moves a card, so a move to Approved is not
+acted on by itself while the list is set: the run reports the ticket, and you approve with a comment
+or the `approved` label.
 
 The engine adds its own labels to explain where a ticket stands:
 
@@ -304,8 +308,7 @@ A few rules of thumb:
   profile documents and the same QA check, and an edit QA does not pass is not applied.
 - **Your commands only.** Comments the agents post start with a bold agent heading (for example
   `**PM**`), and the engine never reads its own comments as approvals or holds. Set
-  `GTM_OPERATOR_LINEAR_USERS` to read commands, `request` tickets and `intake` tickets only from the
-  people you list.
+  `GTM_OPERATOR_LINEAR_USERS` to act only on the comments and labels of the people you list.
 - **You stay in the loop.** Every email waits in your drafts folder. Nothing leaves your account
   unless you press Send.
 

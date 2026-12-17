@@ -368,6 +368,9 @@ export interface TeamIssueSignal {
   stateType: string;
   labels: IssueLabelRef[];
   comments: IssueCommentRef[];
+  /** Set by the Coordinator under GTM_OPERATOR_LINEAR_USERS: lowercased names of operator labels on this issue
+   *  that no listed operator added. Readers skip them (gestureLabelNames); `labels` itself is left whole. */
+  unattributedLabels?: string[];
 }
 
 /**

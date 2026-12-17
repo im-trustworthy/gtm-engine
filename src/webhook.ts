@@ -22,7 +22,8 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { dirname, resolve } from 'node:path';
 import { assertAgentAuth, canStartRun } from './guardrails/index';
-import { RunNowLatch, clearRunNowLabel, decideRunNow, runNowMatch } from './orchestrator/run-now';
+import { RunNowLatch, clearRunNowLabel, decideRunNow, runNowAttribution, runNowMatch } from './orchestrator/run-now';
+import { operatorLinearUsersFromEnv } from './config';
 
 const PORT = Number(process.env.PORT) || 3000;
 // The run entry point sits next to this file: dist/run.js in the bundle, src/run.ts under tsx
@@ -149,6 +150,12 @@ async function handleLinear(req: IncomingMessage, res: ServerResponse): Promise<
   if (decision === 'ignore') return send(res, 200, 'ignored');
   if (decision === 'already-started') {
     return send(res, 200, 'a run already started from this label — remove and re-add it to run again');
+  }
+  // GTM_OPERATOR_LINEAR_USERS: only a listed operator's run-now label starts a run. The label is left on.
+  const attributed = await runNowAttribution(m.issueId, action, RUN_NOW_LABEL, RUN_NOW_LABEL_ID, operatorLinearUsersFromEnv());
+  if (!attributed.ok) {
+    process.stderr.write(`[webhook] run-now on ${m.issueId || '(no id)'} not acted on: ${attributed.reason}\n`);
+    return send(res, 200, `ignored: ${attributed.reason}`);
   }
   const started = spawnRun('linear');
   if (started && m.issueId) {

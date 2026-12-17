@@ -233,6 +233,11 @@ export function parseOperatorList(raw: string): string[] {
   return [...new Set(raw.split(/[\s,]+/).map((s) => s.trim().toLowerCase()).filter(Boolean))];
 }
 
+/** GTM_OPERATOR_LINEAR_USERS alone, for the webhook service, which does not load the full config. */
+export function operatorLinearUsersFromEnv(): string[] {
+  return parseOperatorList(str('GTM_OPERATOR_LINEAR_USERS', ''));
+}
+
 const LINEAR_USER_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const EMAIL = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 

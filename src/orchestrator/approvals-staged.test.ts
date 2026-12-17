@@ -42,7 +42,7 @@ vi.mock('../integrations/supabase', () => ({
   getCampaignState: vi.fn().mockResolvedValue(null),
 }));
 
-import { processApprovals, decisionFor } from './approvals';
+import { processApprovals, decisionFor, outcomeGestureFor, linkedinSentGestureFor, dispositionGestureFor } from './approvals';
 import {
   getContactByLinearIssueId,
   setApprovalForContact,
@@ -455,8 +455,8 @@ describe('processApprovals — Staged transition + lifecycle start', () => {
 });
 
 describe('decisionFor — the approve rule and the operator allowlist', () => {
-  const sig = (o: { stateName?: string; labels?: Array<{ id: string; name: string }>; comments?: Array<{ body: string; createdAt: string }> }) =>
-    ({ ...issue({ stateName: o.stateName ?? 'Ready for Review', labels: o.labels ?? [], comments: o.comments ?? [] }), stateType: 'started' }) as never;
+  const sig = (o: { stateName?: string; labels?: Array<{ id: string; name: string }>; comments?: Array<{ body: string; createdAt: string }>; unattributedLabels?: string[] }) =>
+    ({ ...issue({ stateName: o.stateName ?? 'Ready for Review', labels: o.labels ?? [], comments: o.comments ?? [] }), stateType: 'started', ...(o.unattributedLabels ? { unattributedLabels: o.unattributedLabels } : {}) }) as never;
 
   it('a conditional "approve once …" is not an approval; an older plain approve still counts', () => {
     const d = decisionFor(sig({ comments: [
@@ -475,11 +475,19 @@ describe('decisionFor — the approve rule and the operator allowlist', () => {
       .toEqual({ decision: 'approve', via: 'comment', note: 'ship it' });
   });
 
-  it('with an allowlist, a board-only approval is reported, not acted on; a board hold still counts', () => {
+  it('with an allowlist, a column-only approval is reported, not acted on; a board hold still counts', () => {
     expect(decisionFor(sig({ stateName: 'Approved' }), true)).toEqual({ unattributedApprove: true });
-    expect(decisionFor(sig({ labels: [{ id: 'lbl-approved', name: 'approved' }] }), true)).toEqual({ unattributedApprove: true });
     expect(decisionFor(sig({ stateName: 'Held' }), true)).toEqual({ decision: 'hold', via: 'state', note: '' });
+    expect(decisionFor(sig({ labels: [{ id: 'lbl-hold', name: 'hold' }], unattributedLabels: [] }), true)).toEqual({ decision: 'hold', via: 'label', note: '' });
     expect(decisionFor(sig({ stateName: 'Approved' }), false)).toEqual({ decision: 'approve', via: 'state', note: '' });
+  });
+
+  it('with an allowlist, an `approved` label the coordinator attributed approves; one it marked does nothing', () => {
+    const approved = [{ id: 'lbl-approved', name: 'approved' }];
+    expect(decisionFor(sig({ labels: approved }), true)).toEqual({ decision: 'approve', via: 'label', note: '' });
+    expect(decisionFor(sig({ stateName: 'Approved', labels: approved }), true)).toEqual({ decision: 'approve', via: 'label', note: '' });
+    expect(decisionFor(sig({ labels: approved, unattributedLabels: ['approved'] }), true)).toBeNull();
+    expect(decisionFor(sig({ stateName: 'Approved', labels: approved, unattributedLabels: ['approved'] }), true)).toEqual({ unattributedApprove: true });
   });
 
   it('with an allowlist, an approve comment (already scoped to listed authors) still approves', () => {
@@ -491,8 +499,8 @@ describe('decisionFor — the approve rule and the operator allowlist', () => {
 describe('processApprovals — GTM_OPERATOR_LINEAR_USERS set', () => {
   const cfgOps = (): Config => ({ ...cfgB(), operatorLinearUsers: ['6f1c2a3b-4d5e-4f60-8a7b-9c0d1e2f3a4b'] });
 
-  it('a card moved to Approved with no operator comment is not approved, and the run reports why', async () => {
-    coord.listSignals.mockResolvedValue([issue({ comments: [] })]);
+  it('a card moved to Approved with no operator comment or label is not approved, and the run reports why', async () => {
+    coord.listSignals.mockResolvedValue([issue({ comments: [], labels: [] })]);
     m.getContact.mockResolvedValue(contact());
 
     const summary = await processApprovals(cfgOps());
@@ -500,7 +508,27 @@ describe('processApprovals — GTM_OPERATOR_LINEAR_USERS set', () => {
     expect(m.setApproval).not.toHaveBeenCalled();
     expect(m.createDraft).not.toHaveBeenCalled();
     expect(coord.transition).not.toHaveBeenCalled();
-    expect(summary.gaps.some((g) => /GTM-1\] approved on the board only/.test(g))).toBe(true);
+    expect(summary.gaps.some((g) => /GTM-1\] moved to Approved without an approval the engine can attribute/.test(g))).toBe(true);
+  });
+
+  it('an `approved` label the coordinator could not attribute approves nothing', async () => {
+    coord.listSignals.mockResolvedValue([{ ...issue({ comments: [], stateName: 'Ready for Review' }), unattributedLabels: ['approved'] }]);
+    m.getContact.mockResolvedValue(contact());
+
+    await processApprovals(cfgOps());
+
+    expect(m.setApproval).not.toHaveBeenCalled();
+    expect(m.createDraft).not.toHaveBeenCalled();
+  });
+
+  it('an `approved` label a listed operator added approves, with no comment', async () => {
+    coord.listSignals.mockResolvedValue([issue({ comments: [], stateName: 'Ready for Review' })]);
+    m.getContact.mockResolvedValue(contact());
+    m.getDrafts.mockResolvedValue([{ id: 'd1', subject: 'S1', body: 'B1', gmailDraftId: null }]);
+
+    await processApprovals(cfgOps());
+
+    expect(m.setApproval).toHaveBeenCalledWith('c1', 'approved', null);
   });
 
   it('an approve comment from a listed operator still stages', async () => {
@@ -512,5 +540,27 @@ describe('processApprovals — GTM_OPERATOR_LINEAR_USERS set', () => {
 
     expect(m.setApproval).toHaveBeenCalledWith('c1', 'approved', null);
     expect(coord.transition).toHaveBeenCalledWith('i1', 'Staged');
+  });
+});
+
+describe('gesture readers skip operator labels the coordinator could not attribute', () => {
+  const sig = (names: string[], unattributedLabels?: string[]) =>
+    ({ ...issue({ labels: names.map((n) => ({ id: `lb_${n}`, name: n })), comments: [] }), stateType: 'started', ...(unattributedLabels ? { unattributedLabels } : {}) }) as never;
+
+  it('outcome labels', () => {
+    expect(outcomeGestureFor(sig(['meeting', 'positive']))).toBe('meeting');
+    expect(outcomeGestureFor(sig(['meeting', 'positive'], ['meeting']))).toBe('positive');
+    expect(outcomeGestureFor(sig(['positive'], ['positive']))).toBeNull();
+  });
+
+  it('the linkedin-sent label', () => {
+    expect(linkedinSentGestureFor(sig(['linkedin-sent']))).toBe(true);
+    expect(linkedinSentGestureFor(sig(['linkedin-sent'], ['linkedin-sent']))).toBe(false);
+  });
+
+  it('disposition labels', () => {
+    expect(dispositionGestureFor(sig(['disp-close']))).toEqual({ kind: 'close' });
+    expect(dispositionGestureFor(sig(['disp-close', 'disp-timeout'], ['disp-close']))).toEqual({ kind: 'timeout' });
+    expect(dispositionGestureFor(sig(['disp-multithread'], ['disp-multithread']))).toBeNull();
   });
 });
