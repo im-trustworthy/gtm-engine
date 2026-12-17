@@ -54,7 +54,21 @@ flowchart LR
   G --> K[Morning brief<br/>on Linear]
 ```
 
-A nightly run goes through these steps:
+Every lead becomes one Linear ticket, and each agent adds its work as the lead moves along. By the
+time a ticket reaches **Ready for Review**, it holds what the SDR found and where, the AE's score,
+the drafts that passed QA with the proof and source behind each claim, and the PM's call:
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/lead-ticket-dark.png">
+  <img alt="A lead ticket in Ready for Review: the prospect and trigger, the SDR's sources, the AE's score of 82 out of 100 with its breakdown, two email drafts each with its proof point and source, QA's pass and the PM's approval" src="docs/images/lead-ticket-light.png">
+</picture>
+
+<sub>A lead ticket from the same dry run, with the Drafter's first pass left out. QA sent that pass back
+because one email claimed a 40% figure the profile does not contain; the version above cites the
+profile's proof point instead.</sub>
+
+<details>
+<summary><strong>The nightly run, step by step</strong></summary>
 
 1. **Intake.** Reads your Gmail for emails you sent and replies you received, so the sequence clock
    starts from your real send, never from when a draft was made. If a ticket labelled `intake` has
@@ -76,21 +90,23 @@ A nightly run goes through these steps:
 9. **Brief.** A morning brief in the **Daily Brief** column summarises the run, what needs your
    sign-off, and what the Analyst learned from past outcomes.
 
+</details>
+
 Follow-ups, approvals, ad-hoc requests and Apollo practice runs are separate commands; see
 [Commands](#commands).
 
-Each agent gets only the tools on its own allowlist, and every Apollo call that costs credits goes
-through a per-run and a per-month budget.
+Seven agents share the work. Each gets only the tools on its own allowlist, and every Apollo call
+that costs credits goes through a per-run and a per-month budget.
 
-| Agent | Job | Tools |
-| --- | --- | --- |
-| SDR | Sources one segment per run | Apollo, web |
-| AE | Scores candidates on the rubric | Apollo, web |
-| Drafter | Writes the touches in your voice | Apollo, web |
-| QA | Checks every claim against the sources | Apollo, web |
-| PM | Final review, routing, operator requests | Apollo, web |
-| Analyst | Turns outcomes into strategy for the brief | Apollo, web |
-| Calibration | Practises Apollo endpoints and writes a playbook | Apollo, web |
+| Agent | Job |
+| --- | --- |
+| SDR | Sources one segment per run |
+| AE | Scores candidates on the rubric |
+| Drafter | Writes the touches in your voice |
+| QA | Checks every claim against the sources |
+| PM | Final review, routing, operator requests |
+| Analyst | Turns outcomes into strategy for the brief |
+| Calibration | Practises Apollo endpoints and writes a playbook |
 
 ## What you need
 
@@ -196,7 +212,7 @@ Set the phase with `GTM_ROLLOUT_PHASE`. No phase sends email.
 | Phase | What changes |
 | --- | --- |
 | **A** (default) | Dry run. No Gmail drafts, no Apollo credits. Reveals are queued for your approval. |
-| **B** | Approving a lead creates its email as a Gmail draft. Set `GTM_OPERATOR_NAME` (it signs the drafts) and `GTM_REVIEW_EMAIL`, and connect Google first. Credit budgets apply. Phase B reveals emails only in the nightly run, so new email leads get drafts only when `GTM_ENRICHMENT_BUDGET_CREDITS` is above 0 (it spends within `GTM_APOLLO_RUN_CREDIT_BUDGET`). With the default of 0, approving a lead whose email was never revealed creates no draft, and the approvals log says why; Phase C reveals it on approval instead. |
+| **B** | Approving a lead creates its email as a Gmail draft. Connect Google first, and set `GTM_OPERATOR_NAME` (it signs the drafts) and `GTM_REVIEW_EMAIL`. Emails are revealed only during the nightly run, within `GTM_ENRICHMENT_BUDGET_CREDITS` (and inside `GTM_APOLLO_RUN_CREDIT_BUDGET`). While that budget is 0, the default, approving a lead whose email was never revealed creates no draft, and the approvals log says why. |
 | **C** | Approving a lead with no known email reveals one on demand. `GTM_EAGER_REVEAL=true` reveals emails during the nightly run, within `GTM_EAGER_REVEAL_RUN_BUDGET`. |
 
 <details>
@@ -291,7 +307,7 @@ never sends or spends anything.
 Ticket columns follow the lead: Sourced, Qualified, Drafting, QA, PM Review, Ready for Review,
 Approved, Staged, In Sequence, then Replied, Timeout, Held, Trash, Canceled or Done. The engine also
 adds its own labels to explain where a ticket stands. [`docs/linear-labels.html`](docs/linear-labels.html)
-is a printable reference for the labels.
+is a printable reference for the labels; download it and open it in a browser.
 
 <details>
 <summary><strong>Labels the engine adds</strong></summary>
