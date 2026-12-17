@@ -20,6 +20,9 @@ vi.mock('../integrations/supabase', () => ({
   getActivePlaybook: vi.fn().mockResolvedValue(null),
   getActiveLearnings: vi.fn().mockResolvedValue(null),
   getBoardSnapshot: vi.fn().mockResolvedValue([]),
+  // revise_drafts QA gate: the thread before a follow-up touch, and recent run memory for QA's context
+  getPriorTouches: vi.fn().mockResolvedValue([]),
+  getRecentRunMemory: vi.fn().mockResolvedValue([]),
   // mistake-coaching path
   getContactByLinearIssueId: vi.fn().mockResolvedValue(null),
   appendLearningsWithRetry: vi.fn(),
@@ -43,8 +46,8 @@ import { loadConfig, type Config } from '../config';
 import type { LabeledIssue } from '../integrations/linear';
 import { googleConfigured, searchMessages, getMessageBody } from '../integrations/gmail';
 import { parseDriveFileId, readDriveLinkAsText } from '../integrations/drive';
-import { getBoardSnapshot, getContactByLinearIssueId, getContactCardContext, getActiveLearnings, appendLearningsWithRetry, getActiveDraftsForContact, updateDraftContent, listActiveDrafts } from '../integrations/supabase';
-import { operatorNote, recentOperatorComments, isBriefTicket, newAdoptGestures, applyConsolidationProposal, pmReviewQueueStats } from './requests';
+import { getBoardSnapshot, getContactByLinearIssueId, getContactCardContext, getActiveLearnings, appendLearningsWithRetry, getActiveDraftsForContact, updateDraftContent, listActiveDrafts, getPriorTouches } from '../integrations/supabase';
+import { operatorNote, recentOperatorComments, isBriefTicket, newAdoptGestures, applyConsolidationProposal, pmReviewQueueStats, qaBatches } from './requests';
 
 const mRunAgent = runAgent as unknown as ReturnType<typeof vi.fn>;
 const mGetContact = getContactByLinearIssueId as unknown as ReturnType<typeof vi.fn>;
@@ -76,6 +79,23 @@ const mGetBody = getMessageBody as unknown as ReturnType<typeof vi.fn>;
 const mParseDrive = parseDriveFileId as unknown as ReturnType<typeof vi.fn>;
 const mReadDrive = readDriveLinkAsText as unknown as ReturnType<typeof vi.fn>;
 const mBoard = getBoardSnapshot as unknown as ReturnType<typeof vi.fn>;
+const mPriorTouches = getPriorTouches as unknown as ReturnType<typeof vi.fn>;
+
+/** QA verdict that passes every submitted draft (echoes the packages from QA's input). */
+const qaPassAll = (a: any) => {
+  const { packages } = JSON.parse(a.input) as { packages: Array<{ drafts: unknown[] }> };
+  return { passed: packages.flatMap((p) => p.drafts), flagged: [], revisionRequests: [], summary: 'all clear' };
+};
+
+/** A stored active draft as listActiveDrafts / getActiveDraftsForContact return it. */
+const activeDraft = (over: Record<string, unknown> = {}) => ({
+  id: 'd1', contactId: 'c1', apolloContactId: 'a1', contactName: 'Sam', company: 'Northwind Labs', ticketId: 'iss_lead',
+  channel: 'email', variantId: 'v1', subject: 'Hi', body: 'draft body', reviewStatus: 'pending',
+  hookId: 'new-leader', isFollowup: false, touchNumber: 1, proofClaims: ['proof-1'],
+  prospectSources: [{ claim: 'opened a Denver office', url: 'https://northwind.example/news/denver' }],
+  triggerSignal: 'opened a Denver office', contactSources: [{ label: 'press', url: 'https://northwind.example/news/denver' }],
+  ...over,
+});
 
 const config = (): Config => loadConfig();
 
@@ -466,7 +486,7 @@ describe('processRequests — mistake coaching (reject label + comment + request
   const DIAG = { offendingAgent: 'Drafter', rootCause: 'cited a partnership that does not exist', rule: 'never assert a partnership without a sourced URL', disposition: 'cancel' as const };
   // mRunAgent: the coaching path calls the PM (diagnosis) and, on a revise, the Drafter (edits). Default both.
   const wireCoachAgents = (diag: Record<string, unknown> = DIAG, revise: Record<string, unknown> = { revisions: [{ ref: '1', newBody: 'fixed copy' }], summary: 'applied the rule' }) =>
-    mRunAgent.mockReset().mockImplementation(async (a: any) => (a?.agent === 'pm' ? diag : a?.agent === 'drafter' ? revise : { result: `[${a?.agent}] did the work`, sources: [] }));
+    mRunAgent.mockReset().mockImplementation(async (a: any) => (a?.agent === 'pm' ? diag : a?.agent === 'drafter' ? revise : a?.agent === 'qa' ? qaPassAll(a) : { result: `[${a?.agent}] did the work`, sources: [] }));
   const coachTicket = (over: Partial<LabeledIssue> = {}) =>
     reqIn('Ready for Review', {
       labels: [{ id: 'lbl_request', name: 'request' }, { id: 'lbl_hall', name: 'hallucination' }],
@@ -1943,7 +1963,7 @@ describe('processRequests — GTM_PM_REVIEW_QUEUE (the PM Review Linear column w
       nextPlan = { understanding: 'fix the em-dashes', steps: [{ role: 'revise_drafts', task: 'fix em-dashes' }] };
       mGetContact.mockResolvedValue({ id: 'c1', apolloContactId: null, name: 'Sam', status: 'qualified', workEmail: null, emailBouncedAt: null });
       mContactDrafts.mockResolvedValue([{ id: 'd1', contactId: 'c1', apolloContactId: null, contactName: 'Sam', company: 'Acme', ticketId: 'pm_1', channel: 'email', variantId: 'v1', subject: 'Hi', body: 'draft body', reviewStatus: 'pending' }]);
-      mRunAgent.mockReset().mockImplementation(async (a: any) => (a?.agent === 'pm' ? nextPlan : a?.agent === 'drafter' ? { revisions: [{ ref: '1', newBody: 'fixed body' }], summary: 'fixed' } : { result: 'ok', sources: [] }));
+      mRunAgent.mockReset().mockImplementation(async (a: any) => (a?.agent === 'pm' ? nextPlan : a?.agent === 'drafter' ? { revisions: [{ ref: '1', newBody: 'fixed body' }], summary: 'fixed' } : a?.agent === 'qa' ? qaPassAll(a) : { result: 'ok', sources: [] }));
       mListPmReview.mockResolvedValue([pmCard({ comments: [opComment('fix the em-dashes', '2026-01-01T00:00:00Z')] })]);
       const res = await processRequests({ ...config(), pmReviewQueueEnabled: true });
       expect(mContactDrafts).toHaveBeenCalledWith('c1');
@@ -1975,6 +1995,14 @@ describe('processRequests — GTM_PM_REVIEW_QUEUE (the PM Review Linear column w
       expect(res.gaps.some((g) => /may be truncated/.test(g))).toBe(true);
     });
 
+    it('a full page still counts when the operator allowlist filtered most of it away', async () => {
+      // The Coordinator keeps the raw page size in fetchedCommentCount when it drops unlisted authors.
+      mListPmReview.mockResolvedValue([{ ...pmCard({ comments: [opComment('please check', '2026-01-01T00:00:00Z')] }), fetchedCommentCount: 30 }]);
+      const res = await processRequests({ ...config(), pmReviewQueueEnabled: true });
+      expect(mPostWork).not.toHaveBeenCalled();
+      expect(res.gaps.some((g) => /may be truncated \(30 of/.test(g))).toBe(true);
+    });
+
     it('a card with fewer than 30 comments is unaffected', async () => {
       mListPmReview.mockResolvedValue([pmCard({ comments: [opComment('please check', '2026-01-01T00:00:00Z')] })]);
       const res = await processRequests({ ...config(), pmReviewQueueEnabled: true });
@@ -1998,5 +2026,104 @@ describe('pmReviewQueueStats — unit', () => {
 
   it('empty list → {total:0, unanswered:0}', () => {
     expect(pmReviewQueueStats([])).toEqual({ total: 0, unanswered: 0 });
+  });
+});
+
+// The request lane's revise_drafts gets the same profile inputs as the nightly redraft, and QA re-checks
+// every edit before it replaces the stored draft. An edit QA does not pass is never written.
+describe('revise_drafts — profile inputs and the QA gate', () => {
+  const reviseReq = () => {
+    nextPlan = { understanding: 'tighten the subject lines', steps: [{ role: 'revise_drafts', task: 'tighten the subject lines' }] };
+    mList.mockResolvedValue([reqIn('Backlog')]);
+  };
+  const wire = (qaVerdict: (a: any) => unknown, revisions: unknown[] = [{ ref: '1', newSubject: 'Denver', newBody: 'revised body' }]) =>
+    mRunAgent.mockReset().mockImplementation(async (a: any) =>
+      a?.agent === 'pm' ? nextPlan : a?.agent === 'drafter' ? { revisions, summary: 'tightened' } : a?.agent === 'qa' ? qaVerdict(a) : { result: 'ok', sources: [] },
+    );
+  const inputOf = (agent: string) => JSON.parse(mRunAgent.mock.calls.find((c) => (c[0] as any).agent === agent)![0].input);
+
+  beforeEach(() => {
+    mListActiveDrafts.mockReset().mockResolvedValue([activeDraft()]);
+    mUpdateDraft.mockReset().mockResolvedValue(undefined);
+    mPriorTouches.mockReset().mockResolvedValue([]);
+  });
+
+  it('the Drafter gets the company, voice and audiences docs and the sign-off name', async () => {
+    reviseReq();
+    wire(qaPassAll);
+    await processRequests({ ...config(), operatorName: 'Avery Lane' });
+    const input = inputOf('drafter');
+    expect(input.companyDoc.length).toBeGreaterThan(0);
+    expect(input.voiceDoc.length).toBeGreaterThan(0);
+    expect(typeof input.audiencesDoc).toBe('string');
+    expect(input.signOffName).toBe('Avery Lane');
+    expect(input.drafts[0]).toMatchObject({ ref: '1', prospectSources: activeDraft().prospectSources, lead: { sources: activeDraft().contactSources } });
+  });
+
+  it('QA sees the revised text with the lead\'s SDR sources, and a pass is written with its QA status and citations', async () => {
+    reviseReq();
+    wire(qaPassAll);
+    await processRequests(config());
+    const qaInput = inputOf('qa');
+    expect(qaInput.packages[0].drafts[0]).toMatchObject({ apolloContactId: 'a1', subject: 'Denver', body: 'revised body', variantId: 'v1' });
+    expect(qaInput.prospectContext[0]).toMatchObject({ apolloContactId: 'a1', sources: activeDraft().contactSources });
+    expect(qaInput.companyDoc.length).toBeGreaterThan(0);
+    expect(mUpdateDraft).toHaveBeenCalledWith('d1', expect.objectContaining({ subject: 'Denver', body: 'revised body', qaPassed: true, prospectSources: activeDraft().prospectSources }));
+    expect(mPostWork).toHaveBeenCalledWith('iss_lead', expect.stringContaining('revised'), expect.stringContaining('re-checked by QA'));
+  });
+
+  it('a QA revision request leaves the stored draft alone and posts the reason on its ticket', async () => {
+    reviseReq();
+    wire((a) => {
+      const { packages } = JSON.parse(a.input);
+      return { passed: [], flagged: [], revisionRequests: [{ draft: packages[0].drafts[0], reason: 'cites a figure not in the company doc' }], summary: 'one issue' };
+    });
+    const res = await processRequests(config());
+    expect(mUpdateDraft).not.toHaveBeenCalled();
+    expect(mPostWork).toHaveBeenCalledWith('iss_lead', expect.stringContaining('not applied'), expect.stringContaining('cites a figure not in the company doc'));
+    const deliverable = mPostWork.mock.calls.find((c: unknown[]) => c[0] === 'iss_Backlog' && String(c[1]).includes('request handled'));
+    expect(String(deliverable?.[2])).toContain('QA held 1 revision');
+    expect(res.processed).toHaveLength(1);
+  });
+
+  it('a draft QA returns no verdict for is not written either', async () => {
+    reviseReq();
+    wire(() => ({ passed: [], flagged: [], revisionRequests: [], summary: 'nothing' }));
+    await processRequests(config());
+    expect(mUpdateDraft).not.toHaveBeenCalled();
+    expect(mPostWork).toHaveBeenCalledWith('iss_lead', expect.stringContaining('not applied'), expect.stringContaining('no verdict'));
+  });
+
+  it('a QA failure writes nothing and leaves `request` for a retry', async () => {
+    reviseReq();
+    mRunAgent.mockReset().mockImplementation(async (a: any) => {
+      if (a?.agent === 'pm') return nextPlan;
+      if (a?.agent === 'drafter') return { revisions: [{ ref: '1', newBody: 'revised body' }], summary: 'x' };
+      if (a?.agent === 'qa') throw new Error('model overloaded');
+      return { result: 'ok', sources: [] };
+    });
+    const res = await processRequests(config());
+    expect(mUpdateDraft).not.toHaveBeenCalled();
+    expect(res.gaps.some((g) => /step 'revise_drafts' failed: model overloaded/.test(g))).toBe(true);
+    expect(mSetLabels).not.toHaveBeenCalled();
+  });
+
+  it('a follow-up touch is checked against the thread before it', async () => {
+    reviseReq();
+    mListActiveDrafts.mockResolvedValue([activeDraft({ isFollowup: true, touchNumber: 2 })]);
+    mPriorTouches.mockResolvedValue([{ touchNumber: 1, channel: 'email', hookId: 'new-leader', subject: 'Hi', body: 'touch one' }]);
+    wire(qaPassAll);
+    await processRequests(config());
+    expect(mPriorTouches).toHaveBeenCalledWith('c1', 2);
+    expect(inputOf('qa').prospectContext[0].priorTouches).toHaveLength(1);
+  });
+});
+
+describe('qaBatches — no two drafts in one QA pass share a draftKey', () => {
+  const d = (variantId: string, isFollowup: boolean, touchNumber: number) =>
+    ({ draft: { apolloContactId: 'a1', channel: 'email' as const, hookId: 'h', variantId, isFollowup, touchNumber, body: 'b', proofClaimsUsed: [] } });
+  it('splits Touch-2 and Touch-3 of one contact, keeps distinct drafts together', () => {
+    const batches = qaBatches([d('v1', false, 1), d('v1', true, 2), d('v1', true, 3), d('v2', false, 1)]);
+    expect(batches.map((b) => b.map((c) => c.draft.touchNumber))).toEqual([[1, 2, 1], [3]]);
   });
 });

@@ -60,6 +60,8 @@ describe('classifyQaHold — derive the board bucket from QA flags', () => {
     // doc-traceability failure must NOT be treated as fabrication → recoverable, not Trash
     expect(classifyQaHold([{ reason: 'cites a stat not in the capabilities doc', guardrail: 'verified-facts' }])).toBe('unsupported-claim');
     expect(classifyQaHold([{ reason: 'claim has no source; untraceable' }])).toBe('unsupported-claim');
+    // the code-enforced source check (qa.ts enforceSourceVerification) is recoverable, not fabrication
+    expect(classifyQaHold([{ reason: 'Unverified source: https://northwind.example/funding was not fetched to confirm "raised a round"', guardrail: 'unverified-source' }])).toBe('unsupported-claim');
   });
   it('outdated triggers → stale-trigger', () => {
     expect(classifyQaHold([{ reason: 'the event already concluded last month', guardrail: 'no-stale-trigger' }])).toBe('stale-trigger');
@@ -564,5 +566,85 @@ describe('Coordinator — Linear is configured only with a key and a team id', (
   ])('with a key and %s', (_label, teamId, enabled) => {
     process.env.LINEAR_API_KEY = 'test-key';
     expect(new Coordinator({ ...loadConfig(), linearTeamId: teamId }).isEnabled).toBe(enabled);
+  });
+});
+
+// GTM_OPERATOR_LINEAR_USERS: every comment list the engine reads goes through the Coordinator, so the
+// allowlist is enforced here once. Agent-headed comments stay whoever posted them (the engine may write
+// through an account that is not on the list); everything else must come from a listed operator.
+describe('Coordinator — comments are scoped to the operator allowlist', () => {
+  const OP_ID = '6f1c2a3b-4d5e-4f60-8a7b-9c0d1e2f3a4b';
+  const op = (body: string) => ({ body, createdAt: '2026-01-02T00:00:00Z', userName: 'Robin', userId: OP_ID, userEmail: null });
+  const byEmail = (body: string) => ({ body, createdAt: '2026-01-02T00:00:00Z', userName: 'Sam', userId: 'other-id', userEmail: 'Sam@Brightwater.example' });
+  const stranger = (body: string) => ({ body, createdAt: '2026-01-03T00:00:00Z', userName: 'Robin', userId: 'not-listed', userEmail: 'robin@elsewhere.example' });
+  const agent = (body: string) => ({ body: `**PM** — ${body}`, createdAt: '2026-01-04T00:00:00Z', userName: 'Bot', userId: 'bot-id', userEmail: null });
+
+  function makeCoordinator(operators: string[]): Coordinator {
+    return new Coordinator({ ...loadConfig(), linearTeamId: 'team_test', operatorLinearUsers: operators });
+  }
+  beforeEach(() => {
+    process.env.LINEAR_API_KEY = 'test-key';
+    for (const fn of Object.values(linearMocks)) fn.mockReset();
+    linearMocks.ensureWorkflowStates.mockResolvedValue({});
+    linearMocks.ensureLabels.mockResolvedValue({});
+  });
+  afterEach(() => {
+    delete process.env.LINEAR_API_KEY;
+  });
+
+  it('listSignals drops an unlisted author (even one using the operator display name) and keeps agent comments', async () => {
+    linearMocks.listTeamIssuesWithSignals.mockResolvedValue([
+      { id: 'i1', identifier: 'GTM-1', title: 't', stateName: 'Ready for Review', stateType: 'started', labels: [],
+        comments: [op('hold'), stranger('approve'), agent('summary')] },
+    ]);
+    const coord = makeCoordinator([OP_ID]);
+    await coord.init();
+    const [issue] = await coord.listSignals();
+    expect(issue!.comments.map((c) => c.body)).toEqual(['hold', '**PM** — summary']);
+  });
+
+  it('matches an allowlisted email case-insensitively', async () => {
+    linearMocks.listTeamIssuesWithSignals.mockResolvedValue([
+      { id: 'i1', identifier: 'GTM-1', title: 't', stateName: 'Ready for Review', stateType: 'started', labels: [],
+        comments: [byEmail('approve'), stranger('hold')] },
+    ]);
+    const coord = makeCoordinator(['sam@brightwater.example']);
+    await coord.init();
+    const [issue] = await coord.listSignals();
+    expect(issue!.comments.map((c) => c.body)).toEqual(['approve']);
+  });
+
+  it('with no allowlist every author counts, as before', async () => {
+    linearMocks.listTeamIssuesWithSignals.mockResolvedValue([
+      { id: 'i1', identifier: 'GTM-1', title: 't', stateName: 'Ready for Review', stateType: 'started', labels: [],
+        comments: [op('hold'), stranger('approve')] },
+    ]);
+    const coord = makeCoordinator([]);
+    await coord.init();
+    const [issue] = await coord.listSignals();
+    expect(issue!.comments).toHaveLength(2);
+    expect('fetchedCommentCount' in issue!).toBe(false);
+  });
+
+  it('listPmReviewCards and listRequests filter too, and keep the raw page size for the truncation guard', async () => {
+    const card = { id: 'i2', identifier: 'GTM-2', title: 't', body: '', stateName: 'PM Review', priority: 0, labels: [],
+      comments: [stranger('please rewrite'), op('shorter subject')] };
+    linearMocks.listIssuesInState.mockResolvedValue([card]);
+    linearMocks.listLabeledIssues.mockResolvedValue([{ ...card, stateName: 'Backlog' }]);
+    const coord = makeCoordinator([OP_ID]);
+    await coord.init();
+    const [pm] = await coord.listPmReviewCards();
+    expect(pm!.comments.map((c) => c.body)).toEqual(['shorter subject']);
+    expect(pm!.fetchedCommentCount).toBe(2);
+    const [req] = await coord.listRequests();
+    expect(req!.comments.map((c) => c.body)).toEqual(['shorter subject']);
+  });
+
+  it('getComments filters the same way', async () => {
+    linearMocks.getIssueComments.mockResolvedValue([stranger('approve'), op('approve'), agent('note')]);
+    const coord = makeCoordinator([OP_ID]);
+    await coord.init();
+    const comments = await coord.getComments('i1');
+    expect(comments.map((c) => c.userId)).toEqual([OP_ID, 'bot-id']);
   });
 });

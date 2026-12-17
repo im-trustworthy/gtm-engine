@@ -8,7 +8,7 @@
 
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import type { Tier, HookPerformanceRow, TierConversionRow, PriorTouch, DraftEditEvent } from '../pipeline/types';
-import { draftPatchForDecision, draftPatchForEdit } from './draft-status';
+import { draftPatchForDecision, draftPatchForEdit, draftPatchForQaPassedEdit } from './draft-status';
 import { normalizeHookId, canonicalizeHookId } from '../agents/hook-catalog';
 
 let _client: SupabaseClient | null = null;
@@ -821,6 +821,40 @@ export async function upsertDraft(row: Record<string, unknown>): Promise<{ id: s
   return { id: data.id as string, gmailDraftId: (data.gmail_draft_id as string) ?? null };
 }
 
+/** What QA needs to re-check an edited draft: the draft's own identity and citations, and the lead's
+ *  SDR evidence (the account trigger and the contact's verified sources). */
+export interface ActiveDraftQaFields {
+  hookId: string | null;
+  isFollowup: boolean;
+  touchNumber: number;
+  proofClaims: string[];
+  prospectSources: Array<{ claim: string; url: string }>;
+  triggerSignal: string | null;
+  contactSources: Array<{ label: string; url: string }>;
+}
+
+const ACTIVE_DRAFT_SELECT =
+  'id, contact_id, channel, variant_id, subject, body, review_status, hook_id, is_followup, touch_number, proof_claims, prospect_sources, ' +
+  'contacts(full_name, apollo_contact_id, linear_issue_id, sources, accounts(company_name, trigger_signal))';
+
+function activeDraftQaFields(row: Record<string, any>, contact: Record<string, any>, account: Record<string, any>): ActiveDraftQaFields {
+  const arr = (v: unknown): any[] => (Array.isArray(v) ? v : []);
+  const touchNumber = typeof row.touch_number === 'number' ? row.touch_number : row.is_followup ? 2 : 1;
+  return {
+    hookId: (row.hook_id as string) ?? null,
+    isFollowup: Boolean(row.is_followup),
+    touchNumber,
+    proofClaims: arr(row.proof_claims).filter((c): c is string => typeof c === 'string'),
+    prospectSources: arr(row.prospect_sources)
+      .filter((p) => p && typeof p.claim === 'string' && typeof p.url === 'string')
+      .map((p) => ({ claim: p.claim as string, url: p.url as string })),
+    triggerSignal: (account.trigger_signal as string) ?? null,
+    contactSources: arr(contact.sources)
+      .filter((p) => p && typeof p.url === 'string')
+      .map((p) => ({ label: typeof p.label === 'string' ? (p.label as string) : '', url: p.url as string })),
+  };
+}
+
 /** Active staged drafts (review_status not 'held') with their contact + company + ticket, for the
  *  requests-lane `revise_drafts` operation (PM-directed edits to existing drafts). Newest first. */
 export async function listActiveDrafts(
@@ -837,11 +871,11 @@ export async function listActiveDrafts(
     variantId: string;
     subject: string | null;
     body: string;
-  }>
+  } & ActiveDraftQaFields>
 > {
   const { data, error } = await supabase()
     .from('drafts')
-    .select('id, contact_id, channel, variant_id, subject, body, review_status, contacts(full_name, apollo_contact_id, linear_issue_id, accounts(company_name))')
+    .select(ACTIVE_DRAFT_SELECT)
     .neq('review_status', 'held')
     // Order by created_at (immutable) NOT updated_at — so a revise edit (which bumps updated_at) can't
     // reshuffle the list and make a positional ref point at a different draft on a retry.
@@ -865,6 +899,7 @@ export async function listActiveDrafts(
       variantId: row.variant_id as string,
       subject: (row.subject as string) ?? null,
       body: row.body as string,
+      ...activeDraftQaFields(row, contact, account),
     };
   });
 }
@@ -876,10 +911,10 @@ export async function listActiveDrafts(
  *  surfaces each draft's disposition (approved/pending/etc.) to the PM planner. */
 export async function getActiveDraftsForContact(
   contactId: string,
-): Promise<Array<{ id: string; contactId: string; apolloContactId: string | null; contactName: string | null; company: string | null; ticketId: string | null; channel: string; variantId: string; subject: string | null; body: string; reviewStatus: string }>> {
+): Promise<Array<{ id: string; contactId: string; apolloContactId: string | null; contactName: string | null; company: string | null; ticketId: string | null; channel: string; variantId: string; subject: string | null; body: string; reviewStatus: string } & ActiveDraftQaFields>> {
   const { data, error } = await supabase()
     .from('drafts')
-    .select('id, contact_id, channel, variant_id, subject, body, review_status, contacts(full_name, apollo_contact_id, linear_issue_id, accounts(company_name))')
+    .select(ACTIVE_DRAFT_SELECT)
     .eq('contact_id', contactId)
     .neq('review_status', 'held')
     .order('created_at', { ascending: false });
@@ -901,6 +936,7 @@ export async function getActiveDraftsForContact(
       subject: (row.subject as string) ?? null,
       body: row.body as string,
       reviewStatus: (row.review_status as string) ?? '',
+      ...activeDraftQaFields(row, contact, account),
     };
   });
 }
@@ -991,17 +1027,31 @@ export async function getBoardSnapshot(limit: number): Promise<
 
 /**
  * Update a single draft's content by id (requests-lane revise_drafts write-back; never sends). Editing
- * the text REVOKES any prior approval/QA: the draft drops to qa_status='revised', review_status='pending',
- * send_status='not_sent' — so an operator-approved draft can never retain its approval (and never stay
- * flagged approved_to_send) after its content is rewritten. The exact-content approval gate is preserved.
+ * the text REVOKES any prior approval: review_status='pending', send_status='not_sent', so an
+ * operator-approved draft can never retain its approval (and never stay flagged approved_to_send) after its
+ * content is rewritten. qa_status becomes 'passed' only when the caller says QA passed the new text
+ * (`qaPassed`), else 'revised'. The exact-content approval gate is preserved.
  */
-export async function updateDraftContent(id: string, patch: { subject?: string | null; body: string }): Promise<void> {
+export async function updateDraftContent(
+  id: string,
+  patch: {
+    subject?: string | null;
+    body: string;
+    /** The QA pass the new text earned. Without it the draft drops to qa_status='revised'. */
+    qaPassed?: boolean;
+    proofClaims?: string[];
+    prospectSources?: Array<{ claim: string; url: string }>;
+  },
+): Promise<void> {
   const { error } = await supabase()
     .from('drafts')
     .update({
       subject: patch.subject ?? null,
       body: patch.body,
-      ...draftPatchForEdit(), // qa_status='revised', review_status='pending', send_status='not_sent'
+      ...(patch.proofClaims ? { proof_claims: patch.proofClaims } : {}),
+      ...(patch.prospectSources ? { prospect_sources: patch.prospectSources } : {}),
+      // Either way the approval is revoked: review_status='pending', send_status='not_sent'.
+      ...(patch.qaPassed ? draftPatchForQaPassedEdit() : draftPatchForEdit()),
       updated_at: new Date().toISOString(),
     })
     .eq('id', id);

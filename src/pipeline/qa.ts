@@ -7,7 +7,7 @@
 // ticket). Code-level guardrails (cap, suppression, no-send) remain authoritative regardless.
 
 import { readFileSync } from 'node:fs';
-import type { RunContext, DraftPackage, QaResult, QaFlag, QualifiedLead, Draft } from './types';
+import type { RunContext, DraftPackage, QaResult, QaFlag, QaLead, Draft } from './types';
 import { runAgent } from '../agents/run-agent';
 import { wiringFor } from '../agents/tool-allowlist';
 import { QaResultSchema } from '../agents/schemas';
@@ -15,7 +15,7 @@ import { profilePath, readProfileDoc } from '../profile/index';
 import { learningsViewFor } from './learnings-view';
 import { gap, errMsg, recentHookIds, draftKey } from './util';
 
-export async function qa(ctx: RunContext, packages: DraftPackage[], leads: QualifiedLead[] = []): Promise<QaResult> {
+export async function qa(ctx: RunContext, packages: DraftPackage[], leads: QaLead[] = []): Promise<QaResult> {
   const w = wiringFor('qa', ctx.creditAccountant);
   const companyDoc = readProfileDoc('company');
   const voiceDoc = readProfileDoc('voice');
@@ -43,6 +43,11 @@ export async function qa(ctx: RunContext, packages: DraftPackage[], leads: Quali
     priorTouches: (l.priorTouches ?? []).map((t) => ({ touchNumber: t.touchNumber, channel: t.channel, hookId: t.hookId, subject: t.subject, body: t.body })),
   }));
 
+  // Every prospectSources URL the SDR did not hand over. QA must fetch each one; code (below) bounces any
+  // passed draft whose unverified URL QA did not fetch and confirm.
+  const sourceChecks = unverifiedProspectSources(packages, leads);
+  const fetched = new Set<string>();
+
   const input = JSON.stringify({
     task:
       'QA every draft. For EACH draft decide PASS, REVISE, or FLAG. DEFAULT a fixable problem to REVISE: return ' +
@@ -61,9 +66,13 @@ export async function qa(ctx: RunContext, packages: DraftPackage[], leads: Quali
       'as an "audience" stat is unsupported — REVISE. (b) PROSPECT ' +
       'FACTS (just as important) — any SPECIFIC claim about the prospect\'s own world (a named product/title, ' +
       'campaign, tagline, launch date, partnership, or figure) must be backed by a real URL EITHER in the ' +
-      "draft's `prospectSources` (the Drafter's own verification) OR in prospectContext.sources. If a specific " +
-      'claim is backed by a URL in EITHER place, it PASSES (b) — do NOT reject it merely for being absent from ' +
-      'prospectContext; the Drafter is allowed to verify facts itself. ONLY a specific claim with NO backing ' +
+      "draft's `prospectSources` (the Drafter's own verification) OR in prospectContext.sources. A " +
+      '`prospectSources` URL that is NOT in prospectContext (sources or triggerSourceUrl) is listed in ' +
+      '`sourceChecks`: WebFetch each listed URL and return one `sourceVerdicts` entry per ref, ' +
+      '{ref, supportsClaim, note}, with supportsClaim true ONLY when the fetched page itself states the claim. ' +
+      'Code holds back any draft whose listed URL you did not fetch or did not confirm, so do not PASS it on ' +
+      'the Drafter\'s word. A claim backed by prospectContext, or by a sourceChecks URL you confirmed, ' +
+      'PASSES (b). ONLY a specific claim with NO backing ' +
       'URL in either place is REVISE (generalize or cite a source). Vague/general references ("your recent ' +
       'growth", "your new go-to-market push") need no source. CARVE-OUT: an audience stat whose grounding ' +
       'is `audiencesDoc` is governed by check (a2) ALONE — do NOT additionally require a `prospectSources` ' +
@@ -109,6 +118,7 @@ export async function qa(ctx: RunContext, packages: DraftPackage[], leads: Quali
     audiencesDoc,
     prospectContext,
     packages,
+    sourceChecks: sourceChecks.map((c) => ({ ref: c.ref, apolloContactId: c.apolloContactId, channel: c.channel, variantId: c.variantId, claim: c.claim, url: c.url })),
     // QA is the police: its view ALWAYS carries every binding lesson (only plumbing ledgers drop).
     learnings: learningsViewFor('qa', ctx.learnings?.content ?? null, { enabled: ctx.config.scopedLearningsEnabled }),
     apolloPlaybook: ctx.apolloPlaybook?.content ?? null,
@@ -125,11 +135,114 @@ export async function qa(ctx: RunContext, packages: DraftPackage[], leads: Quali
     disallowedToolNames: w.disallowedToolNames,
     maxTurns: 30,
     onUsage: ctx.tokens.sink('qa', 'qa'),
+    onToolUse: (name, toolInput) => {
+      if (name !== 'WebFetch') return;
+      const url = (toolInput as { url?: unknown } | null)?.url;
+      const n = typeof url === 'string' ? normalizeSourceUrl(url) : null;
+      if (n) fetched.add(n);
+    },
   });
-  // QA judges drafts; it never writes them. Pin every verdict to the Drafter's own copy first, then
-  // deterministically enforce the LinkedIn char limit (the agent's length judgment is unreliable for exact
-  // counts). An over-limit LinkedIn draft never reaches `passed`.
-  return enforceLinkedinLength(pinToSubmittedDrafts(result, packages), ctx.config.linkedinMaxChars);
+  // QA judges drafts; it never writes them. Pin every verdict to the Drafter's own copy first, then hold back
+  // any draft resting on a source nobody checked, then deterministically enforce the LinkedIn char limit
+  // (the agent's length judgment is unreliable for exact counts). An over-limit LinkedIn draft never reaches
+  // `passed`.
+  const pinned = pinToSubmittedDrafts(result, packages);
+  return enforceLinkedinLength(enforceSourceVerification(pinned, sourceChecks, fetched), ctx.config.linkedinMaxChars);
+}
+
+/** A URL reduced for comparison: lower-case host without `www.`, no fragment, no trailing slash, and
+ *  http and https treated alike. The path and query are kept as written. Null for anything that is not
+ *  an http(s) URL. */
+export function normalizeSourceUrl(raw: string): string | null {
+  let u: URL;
+  try {
+    u = new URL(raw.trim());
+  } catch {
+    return null;
+  }
+  if (u.protocol !== 'http:' && u.protocol !== 'https:') return null;
+  const host = u.hostname.toLowerCase().replace(/^www\./, '');
+  const port = u.port ? `:${u.port}` : '';
+  const path = u.pathname.replace(/\/+$/, '');
+  return `${host}${port}${path}${u.search}`;
+}
+
+/** A prospectSources entry the SDR did not supply, which QA must fetch before the draft can pass. */
+export interface SourceCheck {
+  ref: string;
+  draftKey: string;
+  apolloContactId: string;
+  channel: string;
+  variantId: string;
+  claim: string;
+  url: string;
+}
+
+/** Every `prospectSources` URL in the packages that is not among the same lead's SDR `sources` or its
+ *  `triggerSourceUrl`, compared after normalizeSourceUrl. A URL that cannot be parsed is always listed.
+ *  Each entry gets a ref (S1, S2, …) for QA to answer against. Pure. */
+export function unverifiedProspectSources(packages: DraftPackage[], leads: QaLead[]): SourceCheck[] {
+  const known = new Map<string, Set<string>>();
+  for (const l of leads) {
+    const set = known.get(l.contact.apolloContactId) ?? new Set<string>();
+    for (const u of [...(l.contact.sources ?? []).map((s) => s.url), l.contact.triggerSourceUrl ?? '']) {
+      const n = normalizeSourceUrl(u);
+      if (n) set.add(n);
+    }
+    known.set(l.contact.apolloContactId, set);
+  }
+  const checks: SourceCheck[] = [];
+  for (const p of packages) {
+    for (const d of p.drafts) {
+      for (const src of d.prospectSources ?? []) {
+        const n = normalizeSourceUrl(src.url);
+        if (n && known.get(d.apolloContactId)?.has(n)) continue;
+        checks.push({
+          ref: `S${checks.length + 1}`,
+          draftKey: draftKey(d),
+          apolloContactId: d.apolloContactId,
+          channel: d.channel,
+          variantId: d.variantId,
+          claim: src.claim,
+          url: src.url,
+        });
+      }
+    }
+  }
+  return checks;
+}
+
+/** Send a PASSED draft back for revision when any of its `sourceChecks` URLs was not fetched by QA in this
+ *  pass, has no verdict, or was judged not to support the claim. The reason starts "Unverified source",
+ *  which the board files as `unsupported-claim`. Flags and revision requests are left as they are. Pure. */
+export function enforceSourceVerification(result: QaResult, checks: SourceCheck[], fetched: ReadonlySet<string>): QaResult {
+  if (checks.length === 0) return result;
+  const verdicts = new Map((result.sourceVerdicts ?? []).map((v) => [v.ref, v]));
+  const problems = new Map<string, string[]>();
+  for (const c of checks) {
+    const n = normalizeSourceUrl(c.url);
+    const v = verdicts.get(c.ref);
+    let why: string | null = null;
+    if (!n || !fetched.has(n)) why = `${c.url} was not fetched to confirm "${c.claim}"`;
+    else if (!v) why = `no verdict for ${c.url} ("${c.claim}")`;
+    else if (!v.supportsClaim) why = `${c.url} does not support "${c.claim}"${v.note ? ` (${v.note})` : ''}`;
+    if (why) problems.set(c.draftKey, [...(problems.get(c.draftKey) ?? []), why]);
+  }
+  if (problems.size === 0) return result;
+  const bounced = result.passed.filter((d) => problems.has(draftKey(d)));
+  if (bounced.length === 0) return result;
+  return {
+    ...result,
+    passed: result.passed.filter((d) => !problems.has(draftKey(d))),
+    revisionRequests: [
+      ...result.revisionRequests,
+      ...bounced.map((d) => ({
+        draft: d,
+        reason: `Unverified source: ${problems.get(draftKey(d))!.join('; ')}. Cite a URL from the lead's sources, or generalize the claim.`,
+        guardrail: 'unverified-source',
+      })),
+    ],
+  };
 }
 
 /** Replace each draft in QA's verdict with the exact draft that was submitted for review, matched by

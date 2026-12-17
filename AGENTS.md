@@ -29,7 +29,11 @@ coding agents changing the code.
 5. **Operator gestures come from the operator.** Comments the agents post start with a bold agent
    heading (`AGENT_HEADING` in `src/orchestrator/gesture.ts`), and the approvals, requests and
    disposition readers skip them. A gesture is a comment that starts with the keyword; a passing
-   mention is not one.
+   mention is not one, and an approval must be the keyword alone or the keyword, a separator and a
+   note that is not conditional (`parseApproveCommand`). When `GTM_OPERATOR_LINEAR_USERS` is set, the
+   Coordinator drops every comment from anyone else before any reader sees it
+   (`scopeCommentsToOperators`), so read comments through the Coordinator, never straight from
+   `src/integrations/linear.ts`. Under that list a board-only approval is reported, not acted on.
 6. **Least privilege.** Each agent's tools come from `wiringFor()` in `src/agents/tool-allowlist.ts`.
    The guardrail in `src/guardrails/index.ts` denies any tool whose name looks like sending,
    sequencing, purchasing or managing mailboxes, even when allowlisted, and blocks fetches to private

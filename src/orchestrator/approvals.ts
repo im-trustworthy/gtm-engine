@@ -46,17 +46,19 @@ import type { TeamIssueSignal, IssueCommentRef } from '../integrations/linear';
 import { errMsg, linkedinSearchUrl } from '../pipeline/util';
 import { parseDispositionKeyword, timeoutClockForGesture, type DispositionGesture } from './disposition';
 import { enactDisposition } from './disposition-enact';
-import { AGENT_HEADING, APPROVE_CMD, HOLD_CMD, POSITIVE_CMD, MEETING_CMD, LINKEDIN_SENT_CMD } from './gesture';
+import { AGENT_HEADING, HOLD_CMD, POSITIVE_CMD, MEETING_CMD, LINKEDIN_SENT_CMD, parseApproveCommand } from './gesture';
 
 type Decision = 'approve' | 'hold';
 
-// AGENT_HEADING / APPROVE_CMD / HOLD_CMD / POSITIVE_CMD / MEETING_CMD / LINKEDIN_SENT_CMD are centralized in
-// ./gesture (the PM Review queue, GTM_PM_REVIEW_QUEUE, needs the SAME keyword-prefix set to recognize a
+// AGENT_HEADING / parseApproveCommand / HOLD_CMD / POSITIVE_CMD / MEETING_CMD / LINKEDIN_SENT_CMD are
+// centralized in ./gesture (the PM Review queue, GTM_PM_REVIEW_QUEUE, needs the SAME set to recognize a
 // gesture comment and exclude it from its own "free-text ask" handling — see gesture.ts's isOperatorGesture).
 // A comment is one of the AGENTS' OWN ticket posts if it opens with a bold role heading — those must NEVER
 // be read as operator commands (e.g. "**PM — APPROVED ✅**" contains "approved" but is not a gesture). An
 // operator command must LEAD with the keyword (not merely contain it), so prose that mentions "approve" in
-// passing doesn't trigger. "approve + edits: …" → approve, with the remainder kept as a note.
+// passing doesn't trigger. An approval is stricter still (parseApproveCommand): the keyword alone, or followed
+// by a separator and a note ("approve + edits: …"); "approve once you fix the subject" is not an approval.
+// Which authors count is decided before this, by the coordinator (GTM_OPERATOR_LINEAR_USERS).
 
 /** The newest operator command comment on an issue (skips the agents' own posts). */
 function commandFromComments(comments: IssueCommentRef[]): { decision: Decision; note: string } | null {
@@ -66,8 +68,11 @@ function commandFromComments(comments: IssueCommentRef[]): { decision: Decision;
     const raw = c.body.trim();
     if (AGENT_HEADING.test(raw)) continue; // skip the agents' own posts — matched on the RAW heading
     const body = raw.replace(/^[*_`~\s]+/, ''); // tolerate a bolded/emphasized command ("**approve**")
-    if (APPROVE_CMD.test(body)) return { decision: 'approve', note: stripLeadKeyword(body, APPROVE_CMD) };
+    const approve = parseApproveCommand(body);
+    if (approve) return { decision: 'approve', note: approve.note };
     if (HOLD_CMD.test(body)) return { decision: 'hold', note: stripLeadKeyword(body, HOLD_CMD) };
+    // A comment that leads with an approve keyword but is not an approval (a conditional) is not a gesture:
+    // keep scanning older comments, as for any other free text.
   }
   return null;
 }
@@ -150,14 +155,22 @@ export function dispositionGestureFor(issue: TeamIssueSignal, sinceIso?: string 
   return null;
 }
 
-interface IssueDecision {
+export interface IssueDecision {
   decision: Decision;
   via: 'comment' | 'state' | 'label';
   note: string;
 }
 
-/** Resolve an issue's net operator decision (comment is the most-intentional signal; else board state/label). */
-function decisionFor(issue: TeamIssueSignal): IssueDecision | { conflict: true } | null {
+/**
+ * Resolve an issue's net operator decision (comment is the most-intentional signal; else board state/label).
+ *
+ * `operatorsListed` (GTM_OPERATOR_LINEAR_USERS is set): the comments have already been narrowed to listed
+ * authors by the coordinator, but a label or a column move carries no author the engine can read. A hold from
+ * the board still counts (holding is the safe direction), while an approval that only the board shows comes
+ * back as `unattributedApprove`: the caller reports it and does nothing, and the operator approves with a
+ * comment instead. Exported for testing.
+ */
+export function decisionFor(issue: TeamIssueSignal, operatorsListed = false): IssueDecision | { conflict: true } | { unattributedApprove: true } | null {
   const cmd = commandFromComments(issue.comments);
   if (cmd) return { decision: cmd.decision, via: 'comment', note: cmd.note };
 
@@ -165,7 +178,10 @@ function decisionFor(issue: TeamIssueSignal): IssueDecision | { conflict: true }
   const boardApprove = issue.stateName === 'Approved' || labelNames.includes('approved');
   const boardHold = issue.stateName === 'Held' || labelNames.includes('hold');
   if (boardApprove && boardHold) return { conflict: true }; // contradictory board, no comment to break the tie
-  if (boardApprove) return { decision: 'approve', via: issue.stateName === 'Approved' ? 'state' : 'label', note: '' };
+  if (boardApprove) {
+    if (operatorsListed) return { unattributedApprove: true };
+    return { decision: 'approve', via: issue.stateName === 'Approved' ? 'state' : 'label', note: '' };
+  }
   if (boardHold) return { decision: 'hold', via: issue.stateName === 'Held' ? 'state' : 'label', note: '' };
   return null;
 }
@@ -752,10 +768,14 @@ export async function processApprovals(config: Config): Promise<ApprovalSummary>
 
   for (const issue of issues) {
     if (dispositionHandledIds.has(issue.id)) continue; // a disposition was enacted on this card this run — done
-    const det = decisionFor(issue);
+    const det = decisionFor(issue, (config.operatorLinearUsers ?? []).length > 0);
     if (!det) continue;
     if ('conflict' in det) {
       conflicts.push(`${issue.identifier} (${issue.title}): both approve + hold on the board, no comment to break the tie — skipped`);
+      continue;
+    }
+    if ('unattributedApprove' in det) {
+      gaps.push(`[${issue.identifier}] approved on the board only — not acted on: GTM_OPERATOR_LINEAR_USERS is set and Linear does not say who set the label or column. Comment \`approve\` to approve.`);
       continue;
     }
 

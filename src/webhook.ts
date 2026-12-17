@@ -2,7 +2,8 @@
 // kick a run without a local machine: Linear fires a signed webhook when a ticket gets the `run-now`
 // label, and an authenticated POST /trigger is the fallback. Both spawn `node dist/run.js --linear`
 // (triggerSource=linear_run_now) and return 202 immediately — the HTTP request never waits for the
-// ~hour-long pipeline; the child runs independently under this always-on service.
+// ~hour-long pipeline; the child runs independently under this always-on service. Once a run starts, the
+// webhook takes the `run-now` label off the ticket, so one label starts one run (orchestrator/run-now.ts).
 //
 // SAFETY: assertAgentAuth() refuses to start unless the GTM_AUTH_MODE credentials are valid (the
 // spawned run re-checks too). The Linear path verifies the HMAC signature + a fresh timestamp; /trigger
@@ -21,6 +22,7 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { dirname, resolve } from 'node:path';
 import { assertAgentAuth, canStartRun } from './guardrails/index';
+import { RunNowLatch, clearRunNowLabel, decideRunNow, runNowMatch } from './orchestrator/run-now';
 
 const PORT = Number(process.env.PORT) || 3000;
 // The run entry point sits next to this file: dist/run.js in the bundle, src/run.ts under tsx
@@ -42,6 +44,8 @@ const TRIGGER_COOLDOWN_MS = process.env.GTM_TRIGGER_COOLDOWN_MS !== undefined ? 
 let runInFlight = false;
 /** When the last run was spawned (epoch ms) — feeds the cooldown gate. */
 let lastRunStartAt = 0;
+/** Tickets whose run-now label already started a run; see orchestrator/run-now.ts. */
+const runNowLatch = new RunNowLatch();
 
 function send(res: ServerResponse, status: number, body: string): void {
   res.writeHead(status, { 'Content-Type': 'text/plain' });
@@ -107,17 +111,6 @@ function spawnRun(reason: string): boolean {
   return true;
 }
 
-/** Inspect a Linear webhook payload for the run-now label, tolerant of both payload shapes Linear uses:
- *  hydrated `data.labels[].name` and id-only `data.labelIds[]` (matched against GTM_RUN_NOW_LABEL_ID). */
-function runNowMatch(payload: any): { isIssue: boolean; names: string[]; ids: string[]; matched: boolean } {
-  const isIssue = payload?.type === 'Issue';
-  const data = payload?.data ?? {};
-  const names = ((data.labels ?? []) as Array<{ name?: string }>).map((l) => (l?.name ?? '').toLowerCase()).filter(Boolean);
-  const ids = ((data.labelIds ?? []) as string[]).filter(Boolean);
-  const matched = isIssue && (names.includes(RUN_NOW_LABEL) || (RUN_NOW_LABEL_ID !== '' && ids.includes(RUN_NOW_LABEL_ID)));
-  return { isIssue, names, ids, matched };
-}
-
 async function handleLinear(req: IncomingMessage, res: ServerResponse): Promise<void> {
   let raw: string;
   try {
@@ -142,20 +135,32 @@ async function handleLinear(req: IncomingMessage, res: ServerResponse): Promise<
     return send(res, 400, 'stale webhook');
   }
   const action = String(payload?.action ?? '');
-  const m = runNowMatch(payload);
+  const m = runNowMatch(payload, RUN_NOW_LABEL, RUN_NOW_LABEL_ID);
   // Always log the label shape for Issue events so the FIRST real webhook reveals whether Linear sends
   // names or ids (→ set GTM_RUN_NOW_LABEL_ID if it's ids-only).
   if (m.isIssue) {
     process.stderr.write(`[webhook] linear Issue (action=${action}) labels=${JSON.stringify(m.names)} labelIds=${JSON.stringify(m.ids)} match=${m.matched}\n`);
   }
-  // Fire only when a created/updated ticket carries the run-now label. We don't diff which field changed
-  // (payload-shape-dependent), so an unrelated edit of a still-labeled ticket can re-fire — bounded by the
-  // single-flight guard + the webhook's Phase-A dry-run. Recommended pattern: use a dedicated trigger
-  // ticket, or remove the label after the run starts.
-  if (!m.matched || (action !== 'create' && action !== 'update')) {
-    return send(res, 200, 'ignored');
+  // Fire only when a created/updated ticket carries the run-now label. The payload does not say which field
+  // changed, so once a run starts the ticket is latched and the label is taken off: a later edit to the same
+  // ticket does not start another run. Adding the label again does. A refused start (a run in flight or the
+  // cooldown) leaves the label on, so the request is not lost.
+  const decision = decideRunNow(m, action, runNowLatch);
+  if (decision === 'ignore') return send(res, 200, 'ignored');
+  if (decision === 'already-started') {
+    return send(res, 200, 'a run already started from this label — remove and re-add it to run again');
   }
   const started = spawnRun('linear');
+  if (started && m.issueId) {
+    runNowLatch.hold(m.issueId);
+    clearRunNowLabel(m.issueId, RUN_NOW_LABEL, RUN_NOW_LABEL_ID)
+      .then((r) => process.stderr.write(`[webhook] run-now label on ${m.issueId}: ${r}\n`))
+      .catch((e: unknown) =>
+        process.stderr.write(
+          `[webhook] could not remove the run-now label from ${m.issueId} (remove it by hand; this process will not start another run from it): ${e instanceof Error ? e.message : String(e)}\n`,
+        ),
+      );
+  }
   return send(res, 202, started ? 'run started' : 'a run is in flight or within the trigger cooldown — ignored');
 }
 

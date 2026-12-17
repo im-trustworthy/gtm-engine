@@ -152,3 +152,37 @@ describe('runAgent — PreToolUse guard hook', () => {
     expect((await call('Bash', { command: 'ls' })).hookSpecificOutput?.permissionDecision).toBe('deny');
   });
 });
+
+describe('runAgent — PostToolUse observer (onToolUse)', () => {
+  it('registers no PostToolUse hook unless asked', async () => {
+    let options: any;
+    queryMock.mockImplementation((arg: Arg) => {
+      options = arg.options;
+      async function* gen() {
+        await submitHandler(arg)({ items: [] });
+        yield { type: 'assistant', message: { content: [{ type: 'text', text: 'done' }] } };
+      }
+      return gen();
+    });
+    await runAgent({ agent: 'qa', input: '{}', resultSchema: schema });
+    expect(options.hooks.PostToolUse).toBeUndefined();
+  });
+
+  it('reports each completed tool call and returns no decision', async () => {
+    let options: any;
+    queryMock.mockImplementation((arg: Arg) => {
+      options = arg.options;
+      async function* gen() {
+        await submitHandler(arg)({ items: [] });
+        yield { type: 'assistant', message: { content: [{ type: 'text', text: 'done' }] } };
+      }
+      return gen();
+    });
+    const seen: Array<[string, unknown]> = [];
+    await runAgent({ agent: 'qa', input: '{}', resultSchema: schema, allowedToolNames: ['WebFetch'], onToolUse: (n, i) => seen.push([n, i]) });
+    const hook = options.hooks.PostToolUse[0].hooks[0];
+    const out = await hook({ hook_event_name: 'PostToolUse', tool_name: 'WebFetch', tool_input: { url: 'https://northwind.example/news' }, tool_response: 'page', tool_use_id: 't1' }, 't1', { signal: new AbortController().signal });
+    expect(out).toEqual({});
+    expect(seen).toEqual([['WebFetch', { url: 'https://northwind.example/news' }]]);
+  });
+});

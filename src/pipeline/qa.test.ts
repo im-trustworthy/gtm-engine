@@ -7,7 +7,7 @@ import { describe, it, expect, vi } from 'vitest';
 vi.mock('../agents/run-agent', () => ({ runAgent: vi.fn() }));
 vi.mock('../agents/tool-allowlist', () => ({ wiringFor: vi.fn(() => ({ tools: [], allowedToolNames: [], disallowedToolNames: [] })) }));
 
-import { qa, enforceLinkedinLength } from './qa';
+import { qa, enforceLinkedinLength, normalizeSourceUrl, unverifiedProspectSources, enforceSourceVerification } from './qa';
 import { runAgent } from '../agents/run-agent';
 import { makeRunContext, makeQualifiedLead } from '../testkit/fixtures';
 import type { QaResult, Draft, QaFlag, PriorTouch } from './types';
@@ -174,5 +174,99 @@ describe('qa() injects the real audiencesDoc doc', () => {
     expect(input.audiencesDoc.length).toBeGreaterThan(0);
     expect(input.audiencesDoc).toContain('How agents use this file');
     expect(input.task).toContain('AUDIENCE STATS');
+  });
+});
+
+// QA used to accept any URL the Drafter put in prospectSources. Now a URL the SDR did not supply must be
+// fetched by QA in the same pass and confirmed, or the draft goes back for revision.
+describe('normalizeSourceUrl', () => {
+  it.each([
+    ['https://www.Northwind.example/news/', 'northwind.example/news'],
+    ['http://northwind.example/news#team', 'northwind.example/news'],
+    ['https://northwind.example/news?id=7', 'northwind.example/news?id=7'],
+    ['https://northwind.example:8443/a', 'northwind.example:8443/a'],
+  ])('%s → %s', (raw, want) => expect(normalizeSourceUrl(raw)).toBe(want));
+  it('refuses non-http and unparseable values', () => {
+    expect(normalizeSourceUrl('javascript:alert(1)')).toBeNull();
+    expect(normalizeSourceUrl('see the press release')).toBeNull();
+  });
+});
+
+describe('unverifiedProspectSources', () => {
+  const lead = makeQualifiedLead(); // apc_1, sources + trigger URL https://example.com/northwind-new-vp
+  const d = (sources: Array<{ claim: string; url: string }>, o: Partial<Draft> = {}) =>
+    draft({ apolloContactId: 'apc_1', channel: 'email', prospectSources: sources, ...o });
+
+  it('accepts a URL the SDR supplied, in any equivalent form', () => {
+    const pkg = { apolloContactId: 'apc_1', drafts: [d([{ claim: 'new VP', url: 'http://www.example.com/northwind-new-vp/' }])] };
+    expect(unverifiedProspectSources([pkg], [lead])).toEqual([]);
+  });
+
+  it('lists a URL only the Drafter cites, with a ref, and a URL from another lead does not count', () => {
+    const other = makeQualifiedLead({ contact: { ...makeQualifiedLead().contact, apolloContactId: 'apc_2', sources: [{ label: 'x', url: 'https://northwind.example/funding' }] } });
+    const pkg = { apolloContactId: 'apc_1', drafts: [d([{ claim: 'raised a round', url: 'https://northwind.example/funding' }, { claim: 'new VP', url: 'https://example.com/northwind-new-vp' }])] };
+    const checks = unverifiedProspectSources([pkg], [lead, other]);
+    expect(checks).toEqual([expect.objectContaining({ ref: 'S1', apolloContactId: 'apc_1', claim: 'raised a round', url: 'https://northwind.example/funding' })]);
+  });
+
+  it('a lead with no SDR sources (or no lead at all) lists every cited URL', () => {
+    const pkg = { apolloContactId: 'apc_9', drafts: [d([{ claim: 'a', url: 'https://a.example/1' }, { claim: 'b', url: 'not a url' }], { apolloContactId: 'apc_9' })] };
+    expect(unverifiedProspectSources([pkg], []).map((c) => c.ref)).toEqual(['S1', 'S2']);
+  });
+});
+
+describe('enforceSourceVerification', () => {
+  const cited = draft({ apolloContactId: 'apc_1', channel: 'email', variantId: 'A', prospectSources: [{ claim: 'raised a round', url: 'https://northwind.example/funding' }] });
+  const clean = draft({ apolloContactId: 'apc_1', channel: 'email', variantId: 'B' });
+  const checks = unverifiedProspectSources([{ apolloContactId: 'apc_1', drafts: [cited, clean] }], [makeQualifiedLead()]);
+  const withVerdict = (supportsClaim: boolean): QaResult => ({ ...result([cited, clean]), sourceVerdicts: [{ ref: 'S1', supportsClaim, note: 'page is about hiring' }] });
+
+  it('keeps a draft whose cited URL QA fetched and confirmed', () => {
+    const out = enforceSourceVerification(withVerdict(true), checks, new Set(['northwind.example/funding']));
+    expect(out.passed).toEqual([cited, clean]);
+  });
+
+  it('bounces a draft whose URL QA never fetched, even with a supportsClaim verdict', () => {
+    const out = enforceSourceVerification(withVerdict(true), checks, new Set());
+    expect(out.passed).toEqual([clean]);
+    expect(out.revisionRequests).toEqual([expect.objectContaining({ draft: cited, guardrail: 'unverified-source', reason: expect.stringMatching(/^Unverified source: .*was not fetched/) })]);
+  });
+
+  it('bounces a draft QA fetched but found unsupported, or left without a verdict', () => {
+    const unsupported = enforceSourceVerification(withVerdict(false), checks, new Set(['northwind.example/funding']));
+    expect(unsupported.revisionRequests[0]!.reason).toMatch(/does not support "raised a round" \(page is about hiring\)/);
+    const noVerdict = enforceSourceVerification(result([cited]), checks, new Set(['northwind.example/funding']));
+    expect(noVerdict.revisionRequests[0]!.reason).toMatch(/no verdict/);
+  });
+});
+
+describe('qa() wires the source check (integration)', () => {
+  it('hands QA the unverified URLs and bounces the draft when QA does not fetch them', async () => {
+    const cited = draft({ apolloContactId: 'apc_1', channel: 'email', prospectSources: [{ claim: 'raised a round', url: 'https://northwind.example/funding' }] });
+    mRunAgent.mockReset().mockResolvedValue({ ...result([cited]), sourceVerdicts: [{ ref: 'S1', supportsClaim: true }] });
+    const res = await qa(makeRunContext(), [{ apolloContactId: 'apc_1', drafts: [cited] }], [makeQualifiedLead()]);
+    const input = JSON.parse(mRunAgent.mock.calls[0]![0].input);
+    expect(input.sourceChecks).toEqual([{ ref: 'S1', apolloContactId: 'apc_1', channel: 'email', variantId: 'A', claim: 'raised a round', url: 'https://northwind.example/funding' }]);
+    expect(res.passed).toEqual([]);
+    expect(res.revisionRequests[0]!.guardrail).toBe('unverified-source');
+  });
+
+  it('passes the draft when QA fetched the URL during its run and confirmed it', async () => {
+    const cited = draft({ apolloContactId: 'apc_1', channel: 'email', prospectSources: [{ claim: 'raised a round', url: 'https://northwind.example/funding' }] });
+    mRunAgent.mockReset().mockImplementation(async (opts: any) => {
+      opts.onToolUse('WebFetch', { url: 'https://www.northwind.example/funding/', prompt: 'does it say they raised?' });
+      opts.onToolUse('WebSearch', { query: 'northwind funding' });
+      return { ...result([cited]), sourceVerdicts: [{ ref: 'S1', supportsClaim: true }] };
+    });
+    const res = await qa(makeRunContext(), [{ apolloContactId: 'apc_1', drafts: [cited] }], [makeQualifiedLead()]);
+    expect(res.passed).toEqual([cited]);
+  });
+
+  it('needs nothing from QA when every cited URL came from the SDR', async () => {
+    const cited = draft({ apolloContactId: 'apc_1', channel: 'email', prospectSources: [{ claim: 'new VP', url: 'https://example.com/northwind-new-vp' }] });
+    mRunAgent.mockReset().mockResolvedValue(result([cited]));
+    const res = await qa(makeRunContext(), [{ apolloContactId: 'apc_1', drafts: [cited] }], [makeQualifiedLead()]);
+    expect(JSON.parse(mRunAgent.mock.calls[0]![0].input).sourceChecks).toEqual([]);
+    expect(res.passed).toEqual([cited]);
   });
 });

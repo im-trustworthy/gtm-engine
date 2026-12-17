@@ -31,6 +31,7 @@ import {
 } from '../integrations/linear';
 import { getContactTicketId, setContactTicketId } from '../integrations/supabase';
 import { DISPOSITION_GESTURE_LABELS } from './disposition';
+import { scopeCommentsToOperators } from './gesture';
 import { gap, errMsg } from '../pipeline/util';
 
 /** The ticket lifecycle — created on the team if missing. 'Approved' and 'Held' are the operator's
@@ -220,6 +221,13 @@ export class Coordinator {
     return this.enabled;
   }
 
+  /** Every comment this class hands a reader passes through here: with GTM_OPERATOR_LINEAR_USERS set,
+   *  comments from anyone else are dropped (agent-headed posts are kept), so no lane can read a gesture or
+   *  an ask from an unlisted board member. See gesture.ts scopeCommentsToOperators. */
+  private operatorComments<T extends { comments: IssueCommentRef[]; fetchedCommentCount?: number }>(issue: T): T {
+    return scopeCommentsToOperators(issue, this.config.operatorLinearUsers ?? []);
+  }
+
   async init(): Promise<void> {
     if (!this.enabled) {
       this.gaps.push(gap('coordinator', 'Linear not configured — ticket lifecycle + brief delivery skipped'));
@@ -244,7 +252,7 @@ export class Coordinator {
   async listRequests(): Promise<LabeledIssue[]> {
     if (!this.enabled) return [];
     try {
-      return await listLabeledIssues(this.config.linearTeamId, 'request');
+      return (await listLabeledIssues(this.config.linearTeamId, 'request')).map((i) => this.operatorComments(i));
     } catch (e) {
       this.gaps.push(gap('coordinator', `listRequests failed: ${errMsg(e)}`));
       return [];
@@ -259,7 +267,7 @@ export class Coordinator {
   async listPmReviewCards(): Promise<LabeledIssue[]> {
     if (!this.enabled) return [];
     try {
-      return await listIssuesInState(this.config.linearTeamId, 'PM Review');
+      return (await listIssuesInState(this.config.linearTeamId, 'PM Review')).map((i) => this.operatorComments(i));
     } catch (e) {
       this.gaps.push(gap('coordinator', `listPmReviewCards failed: ${errMsg(e)}`));
       return [];
@@ -275,7 +283,7 @@ export class Coordinator {
   async listSignals(): Promise<TeamIssueSignal[]> {
     if (!this.enabled) return [];
     try {
-      return await listTeamIssuesWithSignals(this.config.linearTeamId, DECIDABLE_STATES);
+      return (await listTeamIssuesWithSignals(this.config.linearTeamId, DECIDABLE_STATES)).map((i) => this.operatorComments(i));
     } catch (e) {
       this.gaps.push(gap('coordinator', `listSignals failed: ${errMsg(e)}`));
       return [];
@@ -633,7 +641,7 @@ export class Coordinator {
   async getComments(issueId: string): Promise<IssueCommentRef[]> {
     if (!this.enabled) return [];
     try {
-      return await getIssueComments(issueId);
+      return this.operatorComments({ comments: await getIssueComments(issueId) }).comments;
     } catch (e) {
       this.gaps.push(gap('coordinator', `getComments failed: ${errMsg(e)}`));
       return [];

@@ -13,7 +13,8 @@ export type Channel = 'email' | 'linkedin' | 'x';
 export type Tier = 'A' | 'B' | 'C' | 'D';
 export type Disposition = 'pursue' | 'nurture' | 'discard';
 export type SignalSource = 'intake' | 'apollo' | 'web';
-export type TriggerSource = 'cron' | 'linear_run_now' | 'endpoint' | 'campaign';
+/** 'request' is the requests lane re-checking an edited draft with QA; it opens no run record. */
+export type TriggerSource = 'cron' | 'linear_run_now' | 'endpoint' | 'campaign' | 'request';
 
 /** A gap/error noted during a phase; the run degrades gracefully instead of aborting. */
 export interface GapEntry {
@@ -351,6 +352,12 @@ export interface Draft {
    *  accepts a specific prospect claim if it's backed here OR in the lead's SDR sources. */
   prospectSources?: Array<{ claim: string; url: string }>;
 }
+/** The part of a lead QA reads: the prospect evidence the SDR gathered and, for a follow-up, the thread so
+ *  far. A QualifiedLead satisfies it; the requests lane builds one from stored rows. */
+export interface QaLead {
+  contact: Pick<CandidateContact, 'apolloContactId' | 'companyName' | 'triggerSignal' | 'triggerSourceUrl' | 'sources'>;
+  priorTouches?: PriorTouch[];
+}
 export interface DraftPackage {
   apolloContactId: string;
   drafts: Draft[]; // email → 2 A/B variants; social → 1
@@ -369,6 +376,9 @@ export interface QaResult {
   revisionRequests: QaFlag[];
   /** Plain-language account of what QA checked + found for this prospect — posted on the ticket. */
   summary: string;
+  /** QA's report on each `sourceChecks` entry it was given: a prospectSources URL the SDR did not supply,
+   *  which QA fetched to see whether it supports the claim. Code enforces the outcome. */
+  sourceVerdicts?: Array<{ ref: string; supportsClaim: boolean; note?: string }>;
 }
 
 // ── PM Review (sign-off gate) ──

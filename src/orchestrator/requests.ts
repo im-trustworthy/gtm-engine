@@ -29,13 +29,17 @@ import { wiringFor } from '../agents/tool-allowlist';
 import { CreditAccountant } from '../agents/credit-accountant';
 import { RequestPlanSchema, RequestResultSchema, ReviseDraftsResultSchema, FetchSourceResultSchema, CaptureLearningResultSchema } from '../agents/schemas';
 import { APOLLO_TOOLKIT_PATH } from '../grounding/registry';
-import { profilePath } from '../profile/index';
-import { listActiveDrafts, getActiveDraftsForContact, updateDraftContent, getActivePlaybook, getActiveLearnings, appendLearningsWithRetry, getContactByLinearIssueId, getContactCardContext, getBoardSnapshot } from '../integrations/supabase';
+import { profilePath, readProfileDoc } from '../profile/index';
+import { listActiveDrafts, getActiveDraftsForContact, updateDraftContent, getActivePlaybook, getActiveLearnings, appendLearningsWithRetry, getContactByLinearIssueId, getContactCardContext, getBoardSnapshot, getPriorTouches, getRecentRunMemory } from '../integrations/supabase';
 import type { LabeledIssue, IssueCommentRef } from '../integrations/linear';
 import { searchMessages, getMessageBody, googleConfigured } from '../integrations/gmail';
 import { parseDriveFileId, readDriveLinkAsText } from '../integrations/drive';
 import { canonicalStrategyId } from '../pipeline/strategy-id';
-import { learningsViewFor } from '../pipeline/learnings-view';
+import { learningsViewFor, homogeneousChannel } from '../pipeline/learnings-view';
+import { qa } from '../pipeline/qa';
+import { buildIdempotencyKey, draftKey } from '../pipeline/util';
+import type { Channel, Draft, DraftPackage, QaLead, RunContext } from '../pipeline/types';
+import { TokenAccountant } from '../agents/token-accountant';
 import { cleanDashes, errMsg } from '../pipeline/util';
 import { AGENT_HEADING, ADOPT_GESTURE_RE, isOperatorGesture } from './gesture';
 
@@ -168,18 +172,19 @@ async function runStep(role: 'research' | 'analysis' | 'draft', task: string, pr
   return runAgent({ agent: 'drafter', input, resultSchema: RequestResultSchema, tools: w.tools, allowedToolNames: w.allowedToolNames, disallowedToolNames: w.disallowedToolNames, maxTurns: 20 });
 }
 
-/** revise_drafts step — the Drafter EDITS existing staged drafts; code writes the edits back + re-posts.
- *  A DB/agent failure THROWS to the executor (transient → leaves `request` for a clean retry, like the
- *  other step roles). Editing a draft revokes its approval (updateDraftContent demotes it), so an
- *  approved draft can never keep its approval after a rewrite. Only per-draft write-backs are caught. */
+/** revise_drafts step — the Drafter EDITS existing staged drafts with the same profile inputs the nightly
+ *  redraft gets, QA re-checks every edit, and code writes back only the edits QA passed. A DB/agent failure
+ *  THROWS to the executor (transient → leaves `request` for a clean retry, like the other step roles).
+ *  Editing a draft revokes its approval (updateDraftContent demotes it), so an approved draft can never
+ *  keep its approval after a rewrite. Only per-draft write-backs are caught. */
 type ActiveDraft = Awaited<ReturnType<typeof listActiveDrafts>>[number];
 
-async function reviseExistingDrafts(coordinator: Coordinator, task: string, priorWork: string, gaps: string[], acct: CreditAccountant): Promise<{ result: string; sources?: Array<{ label: string; url: string }> }> {
+async function reviseExistingDrafts(config: Config, coordinator: Coordinator, task: string, priorWork: string, gaps: string[], acct: CreditAccountant): Promise<{ result: string; sources?: Array<{ label: string; url: string }> }> {
   const fetched = await listActiveDrafts(MAX_REVISE_DRAFTS + 1); // +1 to detect truncation
   const hasMore = fetched.length > MAX_REVISE_DRAFTS;
   const drafts = fetched.slice(0, MAX_REVISE_DRAFTS);
   if (drafts.length === 0) return { result: 'No active staged drafts to revise.' };
-  return applyReviseToDrafts(coordinator, drafts, hasMore, task, priorWork, gaps, acct);
+  return applyReviseToDrafts(config, coordinator, drafts, hasMore, task, priorWork, gaps, acct);
 }
 
 /** Scoped revise — edits only ONE contact's active drafts, never truncated (a contact owns few drafts).
@@ -187,18 +192,146 @@ async function reviseExistingDrafts(coordinator: Coordinator, task: string, prio
  *  lead card can never fan out and rewrite/demote OTHER already-approved leads' drafts board-wide — the
  *  blast radius the global reviseExistingDrafts accepts ONLY because the label lane's trigger is a
  *  DELIBERATE `request` label the operator applies, not merely a comment on a column card. */
-async function reviseDraftsForContact(coordinator: Coordinator, contactId: string, task: string, priorWork: string, gaps: string[], acct: CreditAccountant): Promise<{ result: string; sources?: Array<{ label: string; url: string }> }> {
+async function reviseDraftsForContact(config: Config, coordinator: Coordinator, contactId: string, task: string, priorWork: string, gaps: string[], acct: CreditAccountant): Promise<{ result: string; sources?: Array<{ label: string; url: string }> }> {
   const drafts = await getActiveDraftsForContact(contactId);
   if (drafts.length === 0) return { result: 'No active staged drafts to revise.' };
-  return applyReviseToDrafts(coordinator, drafts, false, task, priorWork, gaps, acct);
+  return applyReviseToDrafts(config, coordinator, drafts, false, task, priorWork, gaps, acct);
 }
 
-/** Shared core of a revise — the Drafter edits a GIVEN set of drafts; code writes the edits back + re-posts.
- *  Used by the generic `revise_drafts` step (all active drafts) and the coaching re-work (one ticket's drafts).
- *  Editing a draft revokes its approval (updateDraftContent demotes it). Only per-draft write-backs are caught. */
-async function applyReviseToDrafts(coordinator: Coordinator, drafts: ActiveDraft[], hasMore: boolean, task: string, priorWork: string, gaps: string[], acct: CreditAccountant): Promise<{ result: string; sources?: Array<{ label: string; url: string }> }> {
+/** The run spine qa() needs, built for one request lane step. Learnings, the playbook and recent run memory
+ *  are context: a failed read is reported as a gap and QA runs without it. No run record is opened. */
+async function requestQaContext(config: Config, acct: CreditAccountant, gaps: string[]): Promise<RunContext> {
+  const nowIso = new Date().toISOString();
+  let learnings: RunContext['learnings'] = null;
+  try {
+    const l = await getActiveLearnings();
+    learnings = l ? { version: l.version, content: l.content, summary: l.summary } : null;
+  } catch (e) {
+    gaps.push(`revise_drafts: learnings not loaded: ${errMsg(e)}`);
+  }
+  let apolloPlaybook: RunContext['apolloPlaybook'] = null;
+  try {
+    const p = await getActivePlaybook();
+    apolloPlaybook = p ? { version: p.version, content: p.content, summary: p.summary } : null;
+  } catch (e) {
+    gaps.push(`revise_drafts: Apollo playbook not loaded: ${errMsg(e)}`);
+  }
+  let recentMemory: RunContext['recentMemory'] = [];
+  try {
+    recentMemory = await getRecentRunMemory(3);
+  } catch (e) {
+    gaps.push(`revise_drafts: run memory not loaded: ${errMsg(e)}`);
+  }
+  return {
+    runId: `request-${nowIso}`,
+    idempotencyKey: buildIdempotencyKey(nowIso, 'request'),
+    config,
+    phaseFlag: config.rolloutPhase,
+    triggerSource: 'request',
+    nowIso,
+    learnings,
+    apolloPlaybook,
+    meetingTranscripts: null,
+    recentMemory,
+    hookPerformance: [],
+    conversionByTier: [],
+    creditAccountant: acct,
+    tokens: new TokenAccountant(),
+    emailBudgetRemaining: 0,
+    runLog: [],
+    exhaustionLedger: [],
+    qaRescuedCount: 0,
+    recentDraftEdits: [],
+  };
+}
+
+/** The key QA matches a draft to its lead by. A contact with no Apollo id falls back to its row id; the
+ *  draft and its lead always use the same key, so QA's prospect context lines up. */
+const qaContactKey = (d: ActiveDraft): string => d.apolloContactId ?? d.contactId;
+
+type ReviseCandidate = { stored: ActiveDraft; draft: Draft };
+
+/** The Drafter's edit as a full Draft, carrying the stored identity and, unless the Drafter re-listed
+ *  them, the stored citations. This exact object is what QA checks and what gets written back. */
+function revisedDraft(d: ActiveDraft, rev: { newSubject?: string; newBody: string; proofClaimsUsed?: string[]; prospectSources?: Array<{ claim: string; url: string }> }): Draft {
+  const subject = rev.newSubject ? cleanDashes(rev.newSubject) : d.subject;
+  return {
+    apolloContactId: qaContactKey(d),
+    channel: d.channel as Channel,
+    hookId: d.hookId ?? '',
+    variantId: d.variantId,
+    isFollowup: d.isFollowup,
+    touchNumber: d.touchNumber,
+    ...(subject ? { subject } : {}),
+    body: cleanDashes(rev.newBody),
+    proofClaimsUsed: rev.proofClaimsUsed ?? d.proofClaims,
+    prospectSources: rev.prospectSources ?? d.prospectSources,
+  };
+}
+
+/** Split candidates so no two in one QA pass share a draftKey (draftKey has no touch number, so Touch-2 and
+ *  Touch-3 of one contact would collide and a verdict could land on the wrong draft). Usually one batch. */
+export function qaBatches<T extends { draft: Draft }>(candidates: T[]): T[][] {
+  const batches: Array<{ keys: Set<string>; items: T[] }> = [];
+  for (const c of candidates) {
+    const k = draftKey(c.draft);
+    let b = batches.find((x) => !x.keys.has(k));
+    if (!b) {
+      b = { keys: new Set(), items: [] };
+      batches.push(b);
+    }
+    b.keys.add(k);
+    b.items.push(c);
+  }
+  return batches.map((b) => b.items);
+}
+
+/** QA's view of each lead in a batch: the account trigger and the contact's SDR sources, and for a
+ *  follow-up the thread before the latest touch being revised. */
+async function qaLeadsFor(batch: ReviseCandidate[]): Promise<QaLead[]> {
+  const byKey = new Map<string, { stored: ActiveDraft; maxTouch: number }>();
+  for (const c of batch) {
+    const k = c.draft.apolloContactId;
+    const prev = byKey.get(k);
+    byKey.set(k, { stored: prev?.stored ?? c.stored, maxTouch: Math.max(prev?.maxTouch ?? 1, c.stored.touchNumber) });
+  }
+  const leads: QaLead[] = [];
+  for (const [key, { stored, maxTouch }] of byKey) {
+    const priorTouches = maxTouch > 1 ? await getPriorTouches(stored.contactId, maxTouch) : [];
+    leads.push({
+      contact: { apolloContactId: key, companyName: stored.company ?? '', triggerSignal: stored.triggerSignal ?? '', sources: stored.contactSources },
+      priorTouches,
+    });
+  }
+  return leads;
+}
+
+/** Shared core of a revise — the Drafter edits a GIVEN set of drafts; QA re-checks each edit; code writes
+ *  back the edits QA passed and re-posts them. An edit QA flags or sends back for revision is not written:
+ *  the stored draft stays as it was and the reason is posted on its ticket. Used by the generic
+ *  `revise_drafts` step (all active drafts) and the coaching re-work (one ticket's drafts). */
+async function applyReviseToDrafts(config: Config, coordinator: Coordinator, drafts: ActiveDraft[], hasMore: boolean, task: string, priorWork: string, gaps: string[], acct: CreditAccountant): Promise<{ result: string; sources?: Array<{ label: string; url: string }> }> {
   const w = wiringFor('drafter', acct);
-  const refd = drafts.map((d, i) => ({ ref: String(i + 1), company: d.company, contact: d.contactName, channel: d.channel, variant: d.variantId, subject: d.subject, body: d.body }));
+  const ctx = await requestQaContext(config, acct, gaps);
+  // The seller's claims come only from the profile (AGENTS.md rule 3). A missing company or voice doc
+  // throws: revising without them would let the Drafter state seller facts with nothing to check against.
+  const companyDoc = readProfileDoc('company');
+  const voiceDoc = readProfileDoc('voice');
+  const audiencesDoc = safeRead(profilePath('audiences'));
+  const refd = drafts.map((d, i) => ({
+    ref: String(i + 1),
+    company: d.company,
+    contact: d.contactName,
+    channel: d.channel,
+    variant: d.variantId,
+    touchNumber: d.touchNumber,
+    hookId: d.hookId,
+    subject: d.subject,
+    body: d.body,
+    proofClaimsUsed: d.proofClaims,
+    prospectSources: d.prospectSources,
+    lead: { trigger: d.triggerSignal, sources: d.contactSources },
+  }));
   const moreNote = hasMore
     ? `NOTE: there are MORE than ${MAX_REVISE_DRAFTS} active drafts; you are seeing only the ${MAX_REVISE_DRAFTS} most recent. `
     : '';
@@ -206,35 +339,97 @@ async function applyReviseToDrafts(coordinator: Coordinator, drafts: ActiveDraft
     task:
       'One-off REVISE-EXISTING-DRAFTS step. ' + moreNote + 'Apply this change to the staged drafts below: "' +
       task + "\". Keep each draft's intent + cited claims intact unless the change requires otherwise; plain " +
-      'punctuation, NO em-dashes or double-hyphens; never invent new prospect facts. Return ONLY the drafts you ' +
-      'actually changed in `revisions`, each keyed by its `ref`, with newBody (and newSubject if it changed). ' +
+      'punctuation, NO em-dashes or double-hyphens; never invent new prospect facts. Seller claims come only ' +
+      'from `companyDoc`; an audience figure from `audiencesDoc` is citable only for a prospect in that same ' +
+      'audience. Every specific prospect fact you keep must be backed by a URL in the draft\'s `lead.sources` ' +
+      'or in its `prospectSources`. Write in the voice of `voiceDoc`, signing as `signOffName` when it is set. ' +
+      'QA re-checks every revision before it replaces the stored draft; a revision QA does not pass is not ' +
+      'applied. Return ONLY the drafts you actually changed in `revisions`, each keyed by its `ref`, with ' +
+      'newBody (and newSubject if it changed), plus `proofClaimsUsed` and `prospectSources` for the new text ' +
+      'when they differ from the draft\'s current ones. ' +
       (priorWork ? '\n\nPRIOR STEP OUTPUT:\n' + priorWork : ''),
     drafts: refd,
+    companyDoc,
+    voiceDoc,
+    audiencesDoc,
+    signOffName: config.operatorName.trim() || null,
+    learnings: learningsViewFor('drafter', ctx.learnings?.content ?? null, {
+      enabled: config.scopedLearningsEnabled,
+      channel: homogeneousChannel(drafts.map((d) => d.channel as Channel)),
+    }),
+    apolloPlaybook: ctx.apolloPlaybook?.content ?? null,
   });
 
-  const out = await runAgent({ agent: 'drafter', input, resultSchema: ReviseDraftsResultSchema, tools: w.tools, allowedToolNames: w.allowedToolNames, disallowedToolNames: w.disallowedToolNames, maxTurns: 24 });
+  const out = await runAgent({ agent: 'drafter', input, resultSchema: ReviseDraftsResultSchema, nowIso: ctx.nowIso, tools: w.tools, allowedToolNames: w.allowedToolNames, disallowedToolNames: w.disallowedToolNames, maxTurns: 24 });
   const byRef = new Map(drafts.map((d, i) => [String(i + 1), d]));
   const seen = new Set<string>();
-  let applied = 0;
+  const candidates: ReviseCandidate[] = [];
   for (const rev of out.revisions) {
     if (seen.has(rev.ref)) continue; // a duplicated ref must not double-write / double-post
     seen.add(rev.ref);
     const d = byRef.get(rev.ref);
     if (!d) continue;
-    const newBody = cleanDashes(rev.newBody);
-    const newSubject = rev.newSubject ? cleanDashes(rev.newSubject) : d.subject;
-    try {
-      await updateDraftContent(d.id, { subject: newSubject, body: newBody }); // demotes → must be re-approved
-      applied++;
-      if (d.ticketId) {
-        await coordinator.postWork(d.ticketId, 'Drafter — revised (operator request) ✏️', `${newSubject ? `**subj:** ${newSubject}\n\n` : ''}${newBody}\n\n_Edited — approval reset; re-approve to send._`);
+    candidates.push({ stored: d, draft: revisedDraft(d, rev) });
+  }
+
+  let applied = 0;
+  const held: Array<{ stored: ActiveDraft; reason: string }> = [];
+  for (const batch of qaBatches(candidates)) {
+    const packages = new Map<string, DraftPackage>();
+    for (const c of batch) {
+      const pkg = packages.get(c.draft.apolloContactId) ?? { apolloContactId: c.draft.apolloContactId, drafts: [] };
+      pkg.drafts.push(c.draft);
+      packages.set(pkg.apolloContactId, pkg);
+    }
+    // QA throws on an agent failure; nothing in this batch has been written yet, so the executor's retry
+    // starts clean for it.
+    const verdict = await qa(ctx, [...packages.values()], await qaLeadsFor(batch));
+    const passedKeys = new Set(verdict.passed.map((d) => draftKey(d)));
+    const reasons = new Map<string, string>();
+    for (const f of [...verdict.flagged, ...verdict.revisionRequests]) {
+      const k = draftKey(f.draft);
+      if (!reasons.has(k)) reasons.set(k, f.reason);
+    }
+    for (const c of batch) {
+      const k = draftKey(c.draft);
+      const d = c.stored;
+      if (!passedKeys.has(k)) {
+        const reason = reasons.get(k) ?? 'QA returned no verdict for this draft.';
+        held.push({ stored: d, reason });
+        if (d.ticketId) {
+          await coordinator.postWork(
+            d.ticketId,
+            'QA — requested revision not applied ⛔',
+            `The requested edit to the ${d.channel} draft (variant ${d.variantId}) did not pass QA, so the current draft is unchanged.\n\n**Reason:** ${reason}`,
+          );
+        }
+        continue;
       }
-    } catch (e) {
-      gaps.push(`revise_drafts: write-back failed for ${d.company ?? d.id}: ${errMsg(e)}`);
+      try {
+        await updateDraftContent(d.id, {
+          subject: c.draft.subject ?? null,
+          body: c.draft.body,
+          qaPassed: true,
+          proofClaims: c.draft.proofClaimsUsed,
+          prospectSources: c.draft.prospectSources ?? [],
+        }); // demotes → must be re-approved
+        applied++;
+        if (d.ticketId) {
+          await coordinator.postWork(d.ticketId, 'Drafter — revised (operator request) ✏️', `${c.draft.subject ? `**subj:** ${c.draft.subject}\n\n` : ''}${c.draft.body}\n\n_Edited and re-checked by QA — approval reset; re-approve to send._`);
+        }
+      } catch (e) {
+        gaps.push(`revise_drafts: write-back failed for ${d.company ?? d.id}: ${errMsg(e)}`);
+      }
     }
   }
+  for (const g of ctx.runLog) gaps.push(`revise_drafts (${g.phase}): ${g.message}`);
+
   const cap = hasMore ? ` ⚠️ Hit the ${MAX_REVISE_DRAFTS}-draft cap — re-request to revise the rest.` : '';
-  return { result: `${out.summary}\n\nApplied ${applied} draft revision(s); each edited draft's approval was reset (re-approve to send).${cap}` };
+  const heldNote = held.length
+    ? `\n\nQA held ${held.length} revision(s); those drafts are unchanged:\n` +
+      held.map((h) => `- ${h.stored.company ?? h.stored.id} (${h.stored.channel} ${h.stored.variantId}): ${h.reason}`).join('\n')
+    : '';
+  return { result: `${out.summary}\n\nApplied ${applied} draft revision(s) that passed QA; each edited draft's approval was reset (re-approve to send).${cap}${heldNote}` };
 }
 
 /** board_audit step — the Analyst classifies the REAL per-ticket board (a Supabase snapshot) into KEEP vs
@@ -382,8 +577,8 @@ async function runPlanSteps(
       const res =
         step.role === 'revise_drafts'
           ? scopeToContactId
-            ? await reviseDraftsForContact(coordinator, scopeToContactId, step.task, prior, gaps, acct)
-            : await reviseExistingDrafts(coordinator, step.task, prior, gaps, acct)
+            ? await reviseDraftsForContact(config, coordinator, scopeToContactId, step.task, prior, gaps, acct)
+            : await reviseExistingDrafts(config, coordinator, step.task, prior, gaps, acct)
           : step.role === 'board_audit'
             ? await runBoardAudit(step.task, prior, acct)
             : step.role === 'fetch_source'
@@ -514,7 +709,7 @@ async function logCoachingLesson(entry: { at: string; ticket: string; category: 
 /** Mistake-coaching path: PM diagnoses the operator-caught error → logs a binding lesson → re-works the lead.
  *  DIAGNOSE + LOG throw on failure (the executor leaves `request` for a clean retry; the log is idempotent so a
  *  retry never double-writes). The re-work (revise) is best-effort (a failure is a gap, the lesson still stands). */
-async function runCoaching(coordinator: Coordinator, req: LabeledIssue, category: HoldCategory, acct: CreditAccountant, gaps: string[]): Promise<{ disposition: 'revise' | 'cancel' | 'none'; logged: boolean; summary: string }> {
+async function runCoaching(config: Config, coordinator: Coordinator, req: LabeledIssue, category: HoldCategory, acct: CreditAccountant, gaps: string[]): Promise<{ disposition: 'revise' | 'cancel' | 'none'; logged: boolean; summary: string }> {
   // The offending lead + its current drafts (if this is a lead card). A standalone coaching ticket has neither —
   // the lesson is still captured, but there is nothing to re-work. Scoped to the contact (not a global fetch), so
   // a busy board can never paginate the target drafts out and silently downgrade the disposition.
@@ -565,7 +760,7 @@ async function runCoaching(coordinator: Coordinator, req: LabeledIssue, category
     await coordinator.holdTicket(req.id, category, 'PM — cancelled (operator-caught mistake) ⛔', `Discarded per the caught \`${category}\`: ${diag.dispositionReason ?? diag.rootCause}`);
   } else if (disposition === 'revise') {
     try {
-      const reworked = await applyReviseToDrafts(coordinator, ticketDrafts, false, `Apply this rule from a caught mistake and fix the draft accordingly: "${diag.rule}". Root cause: ${diag.rootCause}.`, '', gaps, acct);
+      const reworked = await applyReviseToDrafts(config, coordinator, ticketDrafts, false, `Apply this rule from a caught mistake and fix the draft accordingly: "${diag.rule}". Root cause: ${diag.rootCause}.`, '', gaps, acct);
       await coordinator.postWork(req.id, 'PM — re-worked the draft ✏️', reworked.result);
     } catch (e) {
       gaps.push(`[${req.identifier}] coaching re-work (revise) failed: ${errMsg(e)}`);
@@ -1077,8 +1272,11 @@ async function processPmReviewQueue(config: Config, coordinator: Coordinator, ac
     // oldest-first, so `first: N` yields the OLDEST N, not the newest), which would corrupt every recency
     // decision below. Defer rather than act on a possibly-stale view — cheap (a comment-heavy card is rare)
     // and the deferral is free (recency latches make "skip this pass" costless).
-    if (card.comments.length >= PM_REVIEW_COMMENT_PAGE) {
-      gaps.push(`[PM Review ${card.identifier}] comment window may be truncated (${card.comments.length} of the fetched ${PM_REVIEW_COMMENT_PAGE}) — skipping this pass to avoid acting on a stale view`);
+    // fetchedCommentCount: the page size Linear returned, before the coordinator dropped any comments from
+    // authors outside GTM_OPERATOR_LINEAR_USERS (the filtered array alone could hide a full page).
+    const fetchedComments = card.fetchedCommentCount ?? card.comments.length;
+    if (fetchedComments >= PM_REVIEW_COMMENT_PAGE) {
+      gaps.push(`[PM Review ${card.identifier}] comment window may be truncated (${fetchedComments} of the fetched ${PM_REVIEW_COMMENT_PAGE}) — skipping this pass to avoid acting on a stale view`);
       continue;
     }
 
@@ -1098,7 +1296,7 @@ async function processPmReviewQueue(config: Config, coordinator: Coordinator, ac
       workedCount++;
       let coach: Awaited<ReturnType<typeof runCoaching>>;
       try {
-        coach = await runCoaching(coordinator, card, coachingCategory, acct, gaps);
+        coach = await runCoaching(config, coordinator, card, coachingCategory, acct, gaps);
       } catch (e) {
         gaps.push(`[PM Review ${card.identifier}] coaching failed: ${errMsg(e)} — leaving for retry`);
         continue;
@@ -1277,7 +1475,7 @@ export async function processRequests(config: Config): Promise<RequestSummary> {
     if (coachingCategory) {
       let coach: Awaited<ReturnType<typeof runCoaching>>;
       try {
-        coach = await runCoaching(coordinator, req, coachingCategory, acct, gaps);
+        coach = await runCoaching(config, coordinator, req, coachingCategory, acct, gaps);
       } catch (e) {
         gaps.push(`[${req.identifier}] coaching failed: ${errMsg(e)} — leaving \`request\` for retry`);
         continue;

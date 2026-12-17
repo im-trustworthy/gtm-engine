@@ -138,6 +138,8 @@ export const QaResultSchema = z.object({
   revisionRequests: z.array(QaFlagSchema),
   // Plain-language account of what QA checked + found, for the ticket (operator visibility).
   summary: z.string(),
+  // One entry per `sourceChecks` ref QA was given: did the fetched page support the claim?
+  sourceVerdicts: z.array(z.object({ ref: z.string(), supportsClaim: z.boolean(), note: z.string().optional() })).optional(),
 });
 
 /** Drafter's revision pass — one revised draft per flagged input (the QA → Drafter revision loop). */
@@ -245,6 +247,9 @@ export const ReviseDraftsResultSchema = z.object({
       ref: z.string(), // the [n] ref the router showed for the draft to edit
       newSubject: z.string().optional(),
       newBody: z.string().min(1),
+      // The citations for the NEW text. Omitted ⇒ the draft's stored ones carry over unchanged.
+      proofClaimsUsed: z.array(z.string()).optional(),
+      prospectSources: z.array(z.object({ claim: z.string(), url: z.string() })).optional(),
     }),
   ),
   summary: z.string(),

@@ -189,7 +189,12 @@ set.
 
 Everything you do happens on Linear tickets, with a label or a comment. A comment counts as a command
 only when it **starts** with the keyword, so a sentence that mentions "approve" in passing does
-nothing. Text after `approve + edits:` is kept as a note.
+nothing. An approval is the keyword on its own (`approve`, `LGTM!`) or the keyword, a separator (`+`,
+`:` or a dash) and a note, as in `approve + edits: tighten the subject`; the note is kept. Anything
+else straight after the keyword is not an approval: `approve once you fix the subject` and
+`approved by legal?` do nothing, and neither does a note that opens with a condition, such as
+`approve - but fix the subject first` or `approve: if the trigger is still live`. Hold is read more
+loosely on purpose: any comment that starts with a hold keyword holds the lead.
 
 | You want to | Label | Or comment starting with |
 | --- | --- | --- |
@@ -208,6 +213,23 @@ nothing. Text after `approve + edits:` is kept as a note.
 
 `npm run setup:linear` creates every label above except `positive` and `meeting`; add those two in
 Linear once if you want to use them as labels.
+
+The webhook service takes `run-now` off the ticket once the run starts, so a later edit to that
+ticket does not start another run; add the label again to run again. If a run is already going, or
+the last one started less than `GTM_TRIGGER_COOLDOWN_MS` ago, the label stays on and nothing starts.
+
+### Who can give commands
+
+By default the engine reads commands from anyone who can comment on the team's tickets. To limit
+that, set `GTM_OPERATOR_LINEAR_USERS` to the Linear user ids or emails of the people who run the
+board (comma-separated; names are refused because anyone can change theirs). The engine then ignores
+comments from everyone else, for approvals, holds, outcomes, dispositions and requests alike, and
+still reads the agents' own comments, which start with a bold agent heading.
+
+Linear does not record who applied a label or moved a card, so while the list is set an `approved`
+label or a move to Approved is not acted on by itself: the run reports the ticket, and you approve it
+with a comment. A `hold` label or the Held column still holds. The other labels in the tables above,
+and the description of a `request` or `intake` ticket, are still read whoever added them.
 
 The engine adds its own labels to explain where a ticket stands:
 
@@ -269,9 +291,13 @@ A few rules of thumb:
 - **Credit budgets.** Apollo spend has a per-run and a per-month ceiling. If the month-to-date total
   cannot be read, paid tools are refused rather than left uncapped. Phase A spends nothing.
 - **No invented facts.** Drafts may cite only the proof points in `company.md` and facts from the
-  prospect's own sources. QA rejects anything else, and the ticket says why.
+  prospect's own sources. QA rejects anything else, and the ticket says why. A source URL the Drafter
+  found itself, rather than one the SDR supplied, passes only if QA fetched that page in the same
+  check and confirmed it; code enforces this. Edits you ask for with a `request` ticket get the same
+  profile documents and the same QA check, and an edit QA does not pass is not applied.
 - **Your commands only.** Comments the agents post start with a bold agent heading (for example
-  `**PM**`), and the engine never reads its own comments as approvals or holds.
+  `**PM**`), and the engine never reads its own comments as approvals or holds. Set
+  `GTM_OPERATOR_LINEAR_USERS` to read commands only from the people you list.
 - **You stay in the loop.** Every email waits in your drafts folder. Nothing leaves your account
   unless you press Send.
 

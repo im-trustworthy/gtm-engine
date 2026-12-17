@@ -222,11 +222,11 @@ export async function getIssueState(issueId: string): Promise<string | null> {
  *  Same `first: 30` window as listTeamIssuesWithSignals/listLabeledIssues (prospect tickets accrue only a
  *  handful; see those functions' KNOWN LIMITATION note on the oldest-30 cap). */
 export async function getIssueComments(issueId: string): Promise<IssueCommentRef[]> {
-  const data = await gql<{ issue: { comments: { nodes: Array<{ body: string; createdAt: string; user?: { name?: string } }> } } | null }>(
-    `query($id: String!) { issue(id: $id) { comments(first: 30) { nodes { body createdAt user { name } } } } }`,
+  const data = await gql<{ issue: { comments: { nodes: Array<{ body: string; createdAt: string; user?: { id?: string; name?: string; email?: string | null } }> } } | null }>(
+    `query($id: String!) { issue(id: $id) { comments(first: 30) { nodes { body createdAt user { id name email } } } } }`,
     { id: issueId },
   );
-  return (data.issue?.comments.nodes ?? []).map((c) => ({ body: c.body, createdAt: c.createdAt, userName: c.user?.name ?? null }));
+  return (data.issue?.comments.nodes ?? []).map((c) => commentRef(c));
 }
 
 // APPEND-ONLY by design: this integration intentionally exposes NO comment-delete or comment-edit
@@ -253,6 +253,17 @@ export interface IssueCommentRef {
   body: string;
   createdAt: string;
   userName: string | null;
+  /** The author's Linear user id; null for a comment with no user (an integration or bot). */
+  userId?: string | null;
+  /** The author's email as Linear reports it; null when Linear withholds it. */
+  userEmail?: string | null;
+}
+
+/** Map a raw Linear comment node to an IssueCommentRef. The author id and email are what the operator
+ *  allowlist (GTM_OPERATOR_LINEAR_USERS) matches on; the display name is kept for logs only, because any
+ *  user can change their own name. */
+function commentRef(c: { body: string; createdAt: string; user?: { id?: string; name?: string; email?: string | null } }): IssueCommentRef {
+  return { body: c.body, createdAt: c.createdAt, userName: c.user?.name ?? null, userId: c.user?.id ?? null, userEmail: c.user?.email ?? null };
 }
 export interface TeamIssueSignal {
   id: string;
@@ -285,7 +296,7 @@ export async function listTeamIssuesWithSignals(teamId: string, stateNames: stri
           title: string;
           state?: { name: string; type: string };
           labels: { nodes: Array<{ id: string; name: string }> };
-          comments: { nodes: Array<{ body: string; createdAt: string; user?: { name?: string } }> };
+          comments: { nodes: Array<{ body: string; createdAt: string; user?: { id?: string; name?: string; email?: string | null } }> };
         }>;
       };
     } = await gql(
@@ -300,7 +311,7 @@ export async function listTeamIssuesWithSignals(teamId: string, stateNames: stri
              id identifier title
              state { name type }
              labels { nodes { id name } }
-             comments(first: 30) { nodes { body createdAt user { name } } }
+             comments(first: 30) { nodes { body createdAt user { id name email } } }
            }
          }
        }`,
@@ -314,7 +325,7 @@ export async function listTeamIssuesWithSignals(teamId: string, stateNames: stri
         stateName: n.state?.name ?? '',
         stateType: n.state?.type ?? '',
         labels: n.labels.nodes.map((l) => ({ id: l.id, name: l.name })),
-        comments: n.comments.nodes.map((c) => ({ body: c.body, createdAt: c.createdAt, userName: c.user?.name ?? null })),
+        comments: n.comments.nodes.map((c) => commentRef(c)),
       });
     }
     if (!data.issues.pageInfo.hasNextPage || !data.issues.pageInfo.endCursor) break;
@@ -375,6 +386,10 @@ export interface LabeledIssue {
    *  listLabeledIssues doesn't fetch it (no caller needs it), so it's optional rather than forcing every
    *  existing LabeledIssue literal (across the test suite) to carry a value it never uses. */
   updatedAt?: string;
+  /** How many comments Linear returned before the coordinator dropped any from authors outside
+   *  GTM_OPERATOR_LINEAR_USERS. The PM Review queue's truncation guard reads this, because the filtered
+   *  `comments` array can be shorter than the page Linear actually returned. Unset when nothing was dropped. */
+  fetchedCommentCount?: number;
 }
 
 /** List a team's issues carrying a given label, with body + state + priority + labels + recent comments (the
@@ -390,7 +405,7 @@ export async function listLabeledIssues(teamId: string, label: string, first = 5
         priority?: number;
         state?: { name: string };
         labels: { nodes: Array<{ id: string; name: string }> };
-        comments: { nodes: Array<{ body: string; createdAt: string; user?: { name?: string } }> };
+        comments: { nodes: Array<{ body: string; createdAt: string; user?: { id?: string; name?: string; email?: string | null } }> };
       }>;
     };
   }>(
@@ -400,7 +415,7 @@ export async function listLabeledIssues(teamId: string, label: string, first = 5
            id identifier title description priority
            state { name }
            labels { nodes { id name } }
-           comments(first: 20) { nodes { body createdAt user { name } } }
+           comments(first: 20) { nodes { body createdAt user { id name email } } }
          }
        }
      }`,
@@ -413,7 +428,7 @@ export async function listLabeledIssues(teamId: string, label: string, first = 5
     body: n.description ?? '',
     stateName: n.state?.name ?? '',
     priority: n.priority ?? 0,
-    comments: n.comments.nodes.map((c) => ({ body: c.body, createdAt: c.createdAt, userName: c.user?.name ?? null })),
+    comments: n.comments.nodes.map((c) => commentRef(c)),
     labels: n.labels.nodes.map((l) => ({ id: l.id, name: l.name })),
   }));
 }
@@ -450,7 +465,7 @@ export async function listIssuesInState(teamId: string, stateName: string, first
           updatedAt: string;
           state?: { name: string };
           labels: { nodes: Array<{ id: string; name: string }> };
-          comments: { nodes: Array<{ body: string; createdAt: string; user?: { name?: string } }> };
+          comments: { nodes: Array<{ body: string; createdAt: string; user?: { id?: string; name?: string; email?: string | null } }> };
         }>;
       };
     } = await gql(
@@ -465,7 +480,7 @@ export async function listIssuesInState(teamId: string, stateName: string, first
              id identifier title description priority updatedAt
              state { name }
              labels { nodes { id name } }
-             comments(first: 30) { nodes { body createdAt user { name } } }
+             comments(first: 30) { nodes { body createdAt user { id name email } } }
            }
          }
        }`,
@@ -480,7 +495,7 @@ export async function listIssuesInState(teamId: string, stateName: string, first
         stateName: n.state?.name ?? '',
         priority: n.priority ?? 0,
         updatedAt: n.updatedAt,
-        comments: n.comments.nodes.map((c) => ({ body: c.body, createdAt: c.createdAt, userName: c.user?.name ?? null })),
+        comments: n.comments.nodes.map((c) => commentRef(c)),
         labels: n.labels.nodes.map((l) => ({ id: l.id, name: l.name })),
       });
     }

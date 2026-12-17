@@ -27,6 +27,13 @@ export function draftPatchForEdit(): { qa_status: 'revised'; review_status: 'pen
   return { qa_status: 'revised', review_status: 'pending', send_status: 'not_sent' };
 }
 
+/** Status patch when an edit has been re-checked by QA and passed (requests-lane revise_drafts). The
+ *  approval is still revoked, so the operator must approve the new text, but the draft keeps a QA pass so
+ *  that approval can promote it. An edit QA did not pass is never written. */
+export function draftPatchForQaPassedEdit(): { qa_status: 'passed'; review_status: 'pending'; send_status: 'not_sent' } {
+  return { qa_status: 'passed', review_status: 'pending', send_status: 'not_sent' };
+}
+
 /** The no-stale-send invariant: a draft may be send_status='approved_to_send' ONLY if review_status
  *  ='approved'. Throws otherwise. Used by tests against every produced patch (and safe to call at a
  *  write boundary as a belt-and-suspenders guard). */

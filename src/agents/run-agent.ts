@@ -106,6 +106,9 @@ export interface RunAgentOptions<T extends z.ZodObject<z.ZodRawShape>> {
   /** Observability: called once with this invocation's cumulative token usage when the SDK emits
    *  its result message (success OR error). NOT called on a hard-timeout abort that produced no result. */
   onUsage?: (usage: AgentUsage) => void;
+  /** Called after each tool call that completed (the SDK's PostToolUse), with the tool's name and input.
+   *  Observation only: it cannot change or block the call. QA uses it to record which URLs it fetched. */
+  onToolUse?: (name: string, input: unknown) => void;
 }
 
 /**
@@ -121,6 +124,14 @@ export function toolGuardHook(allow: ReadonlySet<string>, deny: ReadonlySet<stri
     return {
       hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: decision.message },
     };
+  };
+}
+
+/** The PostToolUse hook behind `onToolUse`: reports each completed tool call and never returns a decision. */
+export function toolUseObserverHook(observe: (name: string, input: unknown) => void): HookCallback {
+  return async (input) => {
+    if (input.hook_event_name === 'PostToolUse') observe(input.tool_name, input.tool_input);
+    return {};
   };
 }
 
@@ -198,7 +209,10 @@ export async function runAgent<T extends z.ZodObject<z.ZodRawShape>>(opts: RunAg
     allowedTools: [...allow],
     disallowedTools: [...deny],
     canUseTool,
-    hooks: { PreToolUse: [{ hooks: [guardHook] }] },
+    hooks: {
+      PreToolUse: [{ hooks: [guardHook] }],
+      ...(opts.onToolUse ? { PostToolUse: [{ hooks: [toolUseObserverHook(opts.onToolUse)] }] } : {}),
+    },
     permissionMode: 'default',
     settingSources: [],
     ...(opts.maxTurns ? { maxTurns: opts.maxTurns } : {}),

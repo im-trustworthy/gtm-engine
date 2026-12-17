@@ -50,6 +50,11 @@ export interface Config {
   operatorReviewEmail: string;
   /** Linear team the engine creates prospect tickets in. */
   linearTeamId: string;
+  /** Linear users whose comments count as operator gestures (GTM_OPERATOR_LINEAR_USERS), as lowercased
+   *  user ids or emails. Empty (the default) means any board member's comment counts. When it is set,
+   *  the coordinator drops every other author's comment unless it carries an agent heading, and a lead
+   *  approved only by its label or column is not acted on (Linear does not say who moved it). */
+  operatorLinearUsers: string[];
 
   // ── Seller profile ──
   /** Absolute path of the active profile folder (GTM_PROFILE_DIR). */
@@ -222,6 +227,15 @@ function phase(name: string, def: RolloutPhase): RolloutPhase {
   return v === 'A' || v === 'B' || v === 'C' ? v : def;
 }
 
+/** GTM_OPERATOR_LINEAR_USERS: comma- or whitespace-separated Linear user ids or emails, lowercased and
+ *  deduplicated. Names are not accepted (see validateConfig). */
+export function parseOperatorList(raw: string): string[] {
+  return [...new Set(raw.split(/[\s,]+/).map((s) => s.trim().toLowerCase()).filter(Boolean))];
+}
+
+const LINEAR_USER_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const EMAIL = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
+
 /** Score bands derived from the three tier floors in scoring.json. */
 export function tierBands(floors: ScoringProfile['tiers']): TierBands {
   return {
@@ -252,6 +266,7 @@ export function loadConfig(): Config {
     operatorName: str('GTM_OPERATOR_NAME', ''),
     operatorReviewEmail: str('GTM_REVIEW_EMAIL', ''),
     linearTeamId: str('GTM_LINEAR_TEAM_ID', ''),
+    operatorLinearUsers: parseOperatorList(str('GTM_OPERATOR_LINEAR_USERS', '')),
 
     profileDir: profileDir(),
     sourcing,
@@ -380,6 +395,13 @@ export function validateConfig(c: Config): string[] {
   if (c.apolloMonthlyCreditBudget < 0) problems.push('apollo monthly credit budget must be >= 0');
   if (c.apolloRunCreditBudget > c.apolloMonthlyCreditBudget) {
     problems.push('apollo per-run credit budget should not exceed the monthly cap');
+  }
+  // An entry that is neither a user id nor an email matches nobody, which would silently turn off every
+  // comment gesture. A display name is refused on purpose: any Linear user can change their own name.
+  for (const entry of c.operatorLinearUsers) {
+    if (!LINEAR_USER_ID.test(entry) && !EMAIL.test(entry)) {
+      problems.push(`GTM_OPERATOR_LINEAR_USERS entry "${entry}" is not a Linear user id or an email (names are not accepted)`);
+    }
   }
   if (c.rolloutPhase !== 'A' && c.operatorReviewEmail === '') {
     problems.push(`GTM_REVIEW_EMAIL must be set for rollout phase ${c.rolloutPhase} (Gmail drafts are on)`);

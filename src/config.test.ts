@@ -3,7 +3,7 @@
 // the per-agent time cap. Phase A is the dry run and must never spend Apollo credits.
 
 import { describe, it, expect, afterEach } from 'vitest';
-import { loadConfig } from './config';
+import { loadConfig, parseOperatorList, validateConfig } from './config';
 
 describe('loadConfig — GTM_QA_REVISE_ROUNDS clamp [1,2]', () => {
   const KEY = 'GTM_QA_REVISE_ROUNDS';
@@ -81,5 +81,34 @@ describe('loadConfig — Phase A spends no Apollo credits', () => {
     const c = loadConfig();
     expect(c.apolloRunCreditBudget).toBe(200);
     expect(c.nightlyEnrichmentBudgetCredits).toBe(20);
+  });
+});
+
+describe('GTM_OPERATOR_LINEAR_USERS — the operator allowlist', () => {
+  const KEY = 'GTM_OPERATOR_LINEAR_USERS';
+  afterEach(() => {
+    delete process.env[KEY];
+  });
+
+  it('unset → empty (any board member counts, the previous behaviour)', () => {
+    delete process.env[KEY];
+    expect(loadConfig().operatorLinearUsers).toEqual([]);
+  });
+
+  it('parses ids and emails separated by commas or spaces, lowercased and deduplicated', () => {
+    expect(parseOperatorList(' 6F1C2A3B-4D5E-4F60-8A7B-9C0D1E2F3A4B, robin@brightwater.example  Robin@Brightwater.example ,')).toEqual([
+      '6f1c2a3b-4d5e-4f60-8a7b-9c0d1e2f3a4b',
+      'robin@brightwater.example',
+    ]);
+  });
+
+  it('validateConfig accepts ids and emails', () => {
+    process.env[KEY] = '6f1c2a3b-4d5e-4f60-8a7b-9c0d1e2f3a4b,robin@brightwater.example';
+    expect(validateConfig(loadConfig()).filter((p) => p.includes(KEY))).toEqual([]);
+  });
+
+  it('validateConfig refuses a display name (anyone can change their own name, and it would match nobody)', () => {
+    process.env[KEY] = 'Robin';
+    expect(validateConfig(loadConfig()).some((p) => p.includes(KEY) && p.includes('"robin"'))).toBe(true);
   });
 });

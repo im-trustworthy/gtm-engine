@@ -42,7 +42,7 @@ vi.mock('../integrations/supabase', () => ({
   getCampaignState: vi.fn().mockResolvedValue(null),
 }));
 
-import { processApprovals } from './approvals';
+import { processApprovals, decisionFor } from './approvals';
 import {
   getContactByLinearIssueId,
   setApprovalForContact,
@@ -451,5 +451,66 @@ describe('processApprovals — Staged transition + lifecycle start', () => {
 
     expect(m.createDraft).not.toHaveBeenCalled(); // nothing new to stage
     expect(coord.postWork.mock.calls.some((c) => c[1] === 'PM — alternate A/B variant (not staged)')).toBe(false); // no spam
+  });
+});
+
+describe('decisionFor — the approve rule and the operator allowlist', () => {
+  const sig = (o: { stateName?: string; labels?: Array<{ id: string; name: string }>; comments?: Array<{ body: string; createdAt: string }> }) =>
+    ({ ...issue({ stateName: o.stateName ?? 'Ready for Review', labels: o.labels ?? [], comments: o.comments ?? [] }), stateType: 'started' }) as never;
+
+  it('a conditional "approve once …" is not an approval; an older plain approve still counts', () => {
+    const d = decisionFor(sig({ comments: [
+      { body: 'approve', createdAt: '2026-06-23T09:00:00Z' },
+      { body: 'approve once you fix the subject', createdAt: '2026-06-23T10:00:00Z' },
+    ] }));
+    expect(d).toEqual({ decision: 'approve', via: 'comment', note: '' });
+  });
+
+  it('a conditional approve alone is no decision', () => {
+    expect(decisionFor(sig({ comments: [{ body: 'approve once you fix the subject', createdAt: '2026-06-23T10:00:00Z' }] }))).toBeNull();
+  });
+
+  it('"approve — ship it" carries its note', () => {
+    expect(decisionFor(sig({ comments: [{ body: 'approve — ship it', createdAt: '2026-06-23T10:00:00Z' }] })))
+      .toEqual({ decision: 'approve', via: 'comment', note: 'ship it' });
+  });
+
+  it('with an allowlist, a board-only approval is reported, not acted on; a board hold still counts', () => {
+    expect(decisionFor(sig({ stateName: 'Approved' }), true)).toEqual({ unattributedApprove: true });
+    expect(decisionFor(sig({ labels: [{ id: 'lbl-approved', name: 'approved' }] }), true)).toEqual({ unattributedApprove: true });
+    expect(decisionFor(sig({ stateName: 'Held' }), true)).toEqual({ decision: 'hold', via: 'state', note: '' });
+    expect(decisionFor(sig({ stateName: 'Approved' }), false)).toEqual({ decision: 'approve', via: 'state', note: '' });
+  });
+
+  it('with an allowlist, an approve comment (already scoped to listed authors) still approves', () => {
+    expect(decisionFor(sig({ stateName: 'Approved', comments: [{ body: 'approve', createdAt: '2026-06-23T10:00:00Z' }] }), true))
+      .toEqual({ decision: 'approve', via: 'comment', note: '' });
+  });
+});
+
+describe('processApprovals — GTM_OPERATOR_LINEAR_USERS set', () => {
+  const cfgOps = (): Config => ({ ...cfgB(), operatorLinearUsers: ['6f1c2a3b-4d5e-4f60-8a7b-9c0d1e2f3a4b'] });
+
+  it('a card moved to Approved with no operator comment is not approved, and the run reports why', async () => {
+    coord.listSignals.mockResolvedValue([issue({ comments: [] })]);
+    m.getContact.mockResolvedValue(contact());
+
+    const summary = await processApprovals(cfgOps());
+
+    expect(m.setApproval).not.toHaveBeenCalled();
+    expect(m.createDraft).not.toHaveBeenCalled();
+    expect(coord.transition).not.toHaveBeenCalled();
+    expect(summary.gaps.some((g) => /GTM-1\] approved on the board only/.test(g))).toBe(true);
+  });
+
+  it('an approve comment from a listed operator still stages', async () => {
+    coord.listSignals.mockResolvedValue([issue()]);
+    m.getContact.mockResolvedValue(contact());
+    m.getDrafts.mockResolvedValue([{ id: 'd1', subject: 'S1', body: 'B1', gmailDraftId: null }]);
+
+    await processApprovals(cfgOps());
+
+    expect(m.setApproval).toHaveBeenCalledWith('c1', 'approved', null);
+    expect(coord.transition).toHaveBeenCalledWith('i1', 'Staged');
   });
 });

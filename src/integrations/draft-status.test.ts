@@ -2,7 +2,7 @@
 // review_status='approved'; any hold or content-edit revokes it.
 
 import { describe, it, expect } from 'vitest';
-import { draftPatchForDecision, draftPatchForEdit, assertNotSendableUnlessApproved } from './draft-status';
+import { draftPatchForDecision, draftPatchForEdit, draftPatchForQaPassedEdit, assertNotSendableUnlessApproved } from './draft-status';
 
 // Mirror of the migration 0004 CHECK sets — a produced status outside these would be rejected by the DB.
 const SEND_STATUS = new Set(['not_sent', 'approved_to_send', 'sent', 'skipped']);
@@ -22,6 +22,14 @@ describe('draftPatchForDecision — approve/hold transitions', () => {
 describe('draftPatchForEdit — an edit can never stay sendable', () => {
   it('drops to revised/pending/not_sent regardless of prior approval', () => {
     expect(draftPatchForEdit()).toEqual({ qa_status: 'revised', review_status: 'pending', send_status: 'not_sent' });
+  });
+});
+
+describe('draftPatchForQaPassedEdit — a QA-checked edit keeps its pass but loses the approval', () => {
+  it('is passed/pending/not_sent, so the operator must approve the new text', () => {
+    expect(draftPatchForQaPassedEdit()).toEqual({ qa_status: 'passed', review_status: 'pending', send_status: 'not_sent' });
+    expect(() => assertNotSendableUnlessApproved(draftPatchForQaPassedEdit())).not.toThrow();
+    expect(QA_STATUS.has(draftPatchForQaPassedEdit().qa_status)).toBe(true);
   });
 });
 
