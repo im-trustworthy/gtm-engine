@@ -1,4 +1,9 @@
-# GTM Engine
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="brand/gtm-engine-lockup-white.svg">
+    <img src="brand/gtm-engine-lockup-black.svg" alt="GTM Engine" width="360">
+  </picture>
+</h1>
 
 An outbound sales engine run by a team of Claude agents. It finds and scores prospects, drafts
 outreach that cites only your own proof points, and lines every lead up on a Linear board for you to

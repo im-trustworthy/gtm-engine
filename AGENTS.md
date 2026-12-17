@@ -105,6 +105,7 @@ profile/           the example seller profile (Brightwater Data, fictional)
 grounding/         seller-independent reference docs given to agents (the Apollo toolkit)
 db/migrations/     numbered SQL migrations, applied in order; db/README.md explains the schema
 deploy/            Dockerfile and the heartbeat wrapper used by render.yaml
+brand/             the logo: mark and lockup as SVG and PNG, plus a 1280x640 social preview
 docs/              follow-up sequences and dispositions; a printable label reference
 scripts/           Google OAuth helpers, the release sweep and the local CI runner
 ```
