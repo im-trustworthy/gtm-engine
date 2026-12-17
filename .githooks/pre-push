@@ -1,2 +1,11 @@
 #!/bin/sh
-exec python3 "$(git rev-parse --show-toplevel)/scripts/sweep.py" --stage pre-push
+root="$(git rev-parse --show-toplevel)"
+commits=""
+while read -r local_ref local_sha remote_ref remote_sha; do
+  case "$local_sha" in
+    *[!0]*) commits="$commits $local_sha" ;;
+  esac
+done
+python3 "$root/scripts/sweep.py" --stage pre-push || exit 1
+[ -n "$commits" ] || exit 0
+exec bash "$root/scripts/ci-local.sh" $commits

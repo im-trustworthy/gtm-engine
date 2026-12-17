@@ -70,6 +70,7 @@ coding agents changing the code.
 | `npm test` | `vitest run`: the full suite, no network and no model calls |
 | `npm run evals` | Golden evals against the real model (`GTM_EVALS=1`); costs money, never run in CI |
 | `npm run build` | Bundles the deployed entry points (`run`, `calibrate`, `watchdog`, `approvals`, `requests`, `followups`, `webhook` and `index`) into `dist/` with esbuild |
+| `npm run ci:local` | `scripts/ci-local.sh`: the checks in `.github/workflows` without GitHub Actions: typecheck, tests, build and the self-check on Node 20 and 22, then the sweep and gitleaks, each in a fresh clone of the commit |
 
 Before you finish a change, run `npm run typecheck` and `npm test`, and `npm run check` if you touched
 config, the profile or prompts.
@@ -105,7 +106,7 @@ grounding/         seller-independent reference docs given to agents (the Apollo
 db/migrations/     numbered SQL migrations, applied in order; db/README.md explains the schema
 deploy/            Dockerfile and the heartbeat wrapper used by render.yaml
 docs/              follow-up sequences and dispositions; a printable label reference
-scripts/           Google OAuth helpers and the release sweep
+scripts/           Google OAuth helpers, the release sweep and the local CI runner
 ```
 
 Tests sit next to the code they cover as `*.test.ts`.
@@ -185,4 +186,6 @@ change; never edit a migration that has shipped.
 
 `.githooks/` runs `scripts/sweep.py` before each commit and push (enable it with
 `git config core.hooksPath .githooks`). The sweep blocks personal contact details, credentials,
-notes-to-self markers and private terms. Fix what it reports; do not bypass the hooks.
+notes-to-self markers and private terms. Before each push the hook also runs `scripts/ci-local.sh`
+on the commits being pushed, so CI passes before anything leaves the machine, whether or not
+GitHub Actions runs. Fix what they report; do not bypass the hooks.

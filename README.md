@@ -409,6 +409,18 @@ The tests make no network or model calls. CI runs the typecheck, the tests, the 
 `npm run check` on Node 20 and 22, plus a release sweep and a secret scan. `npm run evals` runs the
 golden evals against the real model; it costs money and never runs in CI.
 
+To run the same checks without GitHub Actions:
+
+```bash
+npm run ci:local
+```
+
+It tests the last commit in fresh clones, once on Node 20 and once on Node 22, then runs the sweep and
+a gitleaks scan. The first run downloads both Node versions from nodejs.org, checks them against the
+published checksums and caches them in `~/.cache/gtm-engine`. It needs `python3` and `gitleaks` (or
+Docker). With the repo's hooks enabled (`git config core.hooksPath .githooks`), every `git push`
+runs it first and stops the push if a check fails.
+
 [`AGENTS.md`](AGENTS.md) describes the source layout, the nightly run in detail, and the rules every
 change must keep. [`db/README.md`](db/README.md) explains the database schema.
 
