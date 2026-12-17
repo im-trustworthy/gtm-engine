@@ -26,6 +26,8 @@
 #     GTM_CRM_SHEET_ID              optional sheet export
 #   Operator:
 #     GTM_OPERATOR_NAME, GTM_REVIEW_EMAIL   (required from rollout phase B on)
+#     GTM_OPERATOR_LINEAR_USERS     recommended: the Linear user ids or emails whose comments and labels
+#                                   count (README "Who can give commands"); every service reads it
 #   Webhook:
 #     LINEAR_WEBHOOK_SECRET, GTM_TRIGGER_TOKEN
 #
