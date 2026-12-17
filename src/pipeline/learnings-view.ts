@@ -1,4 +1,4 @@
-// Scoped lesson injection. Stop injecting every lesson into every agent: each
+// Scoped lesson injection. Rather than every lesson going to every agent, each
 // agent gets the slice of the learnings ledger that can change ITS behavior — relevance up, tokens
 // down — without ever hiding a binding lesson from its enforcement point.
 //
@@ -47,7 +47,7 @@ export const LEARNINGS_VIEW_DISPOSITIONS: Record<string, LearningsViewRule> = {
   analystNote: { kind: 'all' },
 
   // ── Outcome data ──
-  // pm.md does not cite hookPerformance — the one working-agent drop the spec makes explicitly.
+  // pm.md does not cite hookPerformance, so the PM is the one working agent left out.
   hookPerformance: { kind: 'agents', agents: ['sdr', 'ae', 'drafter', 'qa', 'analyst'] },
   conversionByTier: { kind: 'all' },
   // The exhaustion failure ledger = targeting signal for the sourcing/qualifying seats only.

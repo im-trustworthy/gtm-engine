@@ -177,8 +177,8 @@ describe('qa() injects the real audiencesDoc doc', () => {
   });
 });
 
-// QA used to accept any URL the Drafter put in prospectSources. Now a URL the SDR did not supply must be
-// fetched by QA in the same pass and confirmed, or the draft goes back for revision.
+// A URL in prospectSources that the SDR did not supply must be fetched by QA in the same pass and
+// confirmed, or the draft goes back for revision.
 describe('normalizeSourceUrl', () => {
   it.each([
     ['https://www.Northwind.example/news/', 'northwind.example/news'],

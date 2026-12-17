@@ -191,7 +191,7 @@ function render(
       : `- Enrichment to approve: ${enrichCount} A-tier email(s) = ${enrichCredits} credit(s)`,
   );
   // The STOCK, not just this run: A-tier email-channel leads that exist but cannot be emailed until a
-  // reveal happens. Kept visible every morning so the backlog can't silently accumulate again.
+  // reveal happens. Kept visible every morning so the backlog can't accumulate silently.
   if (b.needsSignOff.awaitingEmailReveal > 0)
     L.push(
       `- 📧 **${b.needsSignOff.awaitingEmailReveal} A-tier lead(s) awaiting an email reveal** (drafted but un-emailable — ~1 credit each${ctx.phaseFlag === 'C' ? '; approving the lead reveals on-demand' : '; on-demand reveal unlocks at Phase C'})`,

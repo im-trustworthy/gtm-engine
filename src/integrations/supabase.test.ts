@@ -1687,7 +1687,7 @@ describe('findContactIdByEmail — exact case-folded match (no ilike wildcard in
     expect(await findContactIdByEmail('Jane@KestrelPay.example')).toBe('c1');
     const [chain] = h.state.chains;
     expect(hasCall(chain!, 'eq', 'work_email', 'jane@kestrelpay.example')).toBe(true); // lowercased exact match
-    expect(chain!.calls.some((c) => c[0] === 'ilike')).toBe(false); // the injectable operator is gone
+    expect(chain!.calls.some((c) => c[0] === 'ilike')).toBe(false); // no ilike, so no wildcard operator to inject
   });
 
   it('a forged wildcard address is matched LITERALLY via .eq, so % cannot match a real contact', async () => {

@@ -514,7 +514,7 @@ describe('processRequests — mistake coaching (reject label + comment + request
     expect(pmCall.operatorNote).toContain('made it up');
     expect(pmCall.offendingDrafts).toHaveLength(1);
     // lesson merged into the active learnings as a new version, with the rule recorded (version is
-    // server-assigned by the 0020 RPC now — the content is what the caller owns)
+    // server-assigned by the 0020 RPC; the content is what the caller owns)
     expect(writtenBuilds).toHaveLength(1);
     expect((writtenBuilds[0]!.content as any).operatorCoaching[0]).toMatchObject({ ticket: 'GTM-1', category: 'hallucination', rule: DIAG.rule });
     expect(writtenBuilds[0]!.writtenBy).toBe('Operator');

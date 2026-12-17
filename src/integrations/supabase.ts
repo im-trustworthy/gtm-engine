@@ -644,7 +644,7 @@ export async function getActiveLearnings(): Promise<{ version: number; content: 
  * Idempotent, RACE-FREE account upsert. Dedup is DB-enforced (migration 0005) via the GENERATED
  * `account_identity` column — normalized primary domain → else normalized company_name → else
  * 'id:'||id — and its unique index `accounts_identity_uidx`. A single atomic upsert on that identity
- * means concurrent runs can no longer both insert (the old look-then-write race is gone), and a
+ * means two concurrent runs cannot both insert the same account, and a
  * company sourced id-less on one run then with an Apollo id on another folds into the SAME row
  * (domain identity is stable). Used by openTickets to mirror EVERY qualified account, and by stage.
  */
@@ -689,7 +689,7 @@ export const ACCOUNT_TICKET_ACTIVE_STATUSES = ['qualified', 'ready_for_review', 
  * first whose campaign hasn't actually finished: contacts.status alone can't see that a campaign closed
  * (no writer ever moves status off 'approved'), so a contact WITH a campaign_state row is only trusted when
  * that row is still IN_FLIGHT_CAMPAIGN_STATUSES; a contact with NO campaign_state row yet (still pre-send,
- * sitting in the approval queue) is trusted on contacts.status alone, exactly as before. Also excludes an
+ * sitting in the approval queue) is trusted on contacts.status alone. Also excludes an
  * opted-out contact (do_not_contact) — their ticket is dead for outreach purposes either way.
  */
 export async function findActiveAccountTicket(accountId: string): Promise<{ contactId: string; apolloContactId: string | null; linearIssueId: string } | null> {
@@ -806,8 +806,8 @@ export async function setContactStatus(apolloContactId: string, status: string, 
 /**
  * Persist a generated draft with its lifecycle (0004 drafts table). Idempotent on the draft identity
  * (contact_id, channel, variant_id, touch_number) so a re-run / revision updates the SAME row — the
- * final body + statuses win, never a duplicate. The touch_number ordinal (0013) replaced is_followup so
- * Touch-2 and Touch-3 are distinct rows instead of colliding. This is the "store every draft found" record.
+ * final body + statuses win, never a duplicate. The touch_number ordinal (0013) keeps
+ * Touch-2 and Touch-3 as distinct rows. This is the "store every draft found" record.
  */
 export async function upsertDraft(row: Record<string, unknown>): Promise<{ id: string; gmailDraftId: string | null }> {
   const { data, error } = await supabase()
@@ -907,7 +907,7 @@ export async function listActiveDrafts(
 /** A SINGLE contact's active (non-held) drafts — same shape as listActiveDrafts but scoped to one contact, so
  *  the mistake-coaching re-work edits ONLY the offending lead's drafts (no global-fetch-then-filter, so a busy
  *  board can never paginate the target out). A contact owns few drafts; no limit needed. `reviewStatus` rides
- *  along (queried but previously dropped from the mapped shape) for GTM_PM_REVIEW_QUEUE's leadContext, which
+ *  along for GTM_PM_REVIEW_QUEUE's leadContext, which
  *  surfaces each draft's disposition (approved/pending/etc.) to the PM planner. */
 export async function getActiveDraftsForContact(
   contactId: string,
@@ -971,7 +971,7 @@ export async function getContactCardContext(
 
 /**
  * Read-only per-ticket board export for the requests-lane `board_audit` step — the Analyst's "clean up the
- * boards" data (the gap that previously forced it to guess from aggregates). One row per contact: company +
+ * boards" data, so it judges each ticket instead of guessing from aggregates. One row per contact: company +
  * trigger, lifecycle status, channel/hook, whether a real email was revealed, and its draft dispositions —
  * enough to classify KEEP vs DISCARD (test fixture) and judge the correct column. Newest first; bounded.
  *
@@ -2319,7 +2319,7 @@ export async function getPriorTouches(contactId: string, beforeTouch: number, li
       touchNumber,
       channel: (r.channel as string) ?? 'email',
       // Canonicalize a historical/uncanonicalized hook id so the Drafter's exclusion + QA's repetition check
-      // compare a prior touch against the SAME canonical vocabulary the Drafter now emits. NULL stays NULL,
+      // compare a prior touch against the SAME canonical vocabulary the Drafter emits. NULL stays NULL,
       // and so does a stored id that FORM-normalizes to empty ('hook-' / whitespace) — an id with no content
       // means "no hook recorded", never the 'novel-angle' fallback (same guard as recentHookIds).
       hookId: r.hook_id && normalizeHookId(r.hook_id as string) ? canonicalizeHookId(r.hook_id as string).id : null,
@@ -2716,8 +2716,8 @@ export interface LearningsBuild {
  * Append a learnings version and make it the single ACTIVE one (auto-activated by design) —
  * ATOMICALLY, via the gtm_append_learnings RPC (migration 0020), with optimistic concurrency.
  *
- * TWO writers share this table on overlapping crons (the nightly brief + the requests-lane coaching), and the
- * old client-side demote→insert lost data both ways: an interleaving could strand the table with NO active row
+ * TWO writers share this table on overlapping crons (the nightly brief + the requests-lane coaching), and a
+ * client-side demote→insert would lose data both ways: an interleaving could strand the table with NO active row
  * (agents run learning-less; the next writer rebuilds from {} and drops the coaching ledger), and a stale read
  * could win the next version carrying content missing the other writer's delta. Here each attempt (1) reads the
  * freshest parent (getLatestLearnings — heals a stranded no-active state by building on the highest version),

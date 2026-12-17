@@ -54,8 +54,8 @@ export async function intake(ctx: RunContext, coordinator: Coordinator): Promise
     }
   }
 
-  // Outcome learning: ranked hook + per-tier reply rates from ab_log. Best-effort → empty. Baseline
-  // (all no_reply) today; real signal once Gmail flips outcomes. The Analyst writes these into learnings;
+  // Outcome learning: ranked hook + per-tier reply rates from ab_log. Best-effort → empty. Every
+  // row reads no_reply until Gmail reconciliation records a reply. The Analyst writes these into learnings;
   // the AE/Drafter use them to prefer proven hooks.
   let hookPerformance: HookPerformanceRow[] = [];
   let conversionByTier: TierConversionRow[] = [];
@@ -121,7 +121,7 @@ export async function intake(ctx: RunContext, coordinator: Coordinator): Promise
           const n = flip.n;
           sendsReconciled += n;
           // Sent axis (migration 0022) — project the draft flip onto ab_log.sent_at so hook rates key on the SENT
-          // denominator (a never-sent draft no longer drags a hook down like a sent-but-ignored one).
+          // denominator (a never-sent draft does not drag a hook down like a sent-but-ignored one).
           // Best-effort + ISOLATED: a missed stamp only understates total_sent (safe) — never blocks the send.
           if (n > 0) {
             try {

@@ -495,7 +495,7 @@ export async function sweepDispositions(ctx: RunContext, coordinator: Coordinato
  * Timeout) first, silently discarding the operator's explicit choice (the gesture-enactor then finds status !=
  * needs_disposition and no-ops). To make the gesture durable we DEFER the grace on any card that already carries
  * an unconsumed `disp-*` gesture: the operator decided, so the grace must not override them — the next approvals run enacts their actual choice. Board read is best-effort (a listSignals
- * failure → empty set → the grace behaves exactly as before, never blocking the anti-babysit default).
+ * failure → empty set → no card is deferred, so the grace still applies and never blocks the anti-babysit default).
  */
 export async function sweepDispositionGrace(ctx: RunContext, coordinator: Coordinator, nowIso: string, graceDays: number): Promise<number> {
   if (graceDays <= 0) return 0;

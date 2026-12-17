@@ -178,7 +178,7 @@ function sanitizeHeaderValue(s: string): string {
 // restage.
 // ---------------------------------------------------------------------------
 
-/** Feature flag (default OFF → text/plain staging, byte-identical to today). Mirrors config.ts bool(). */
+/** Feature flag (default OFF → text/plain staging). Mirrors config.ts bool(). */
 function htmlDraftsEnabled(): boolean {
   const v = (process.env.GTM_DRAFT_HTML ?? '').toLowerCase();
   return ['1', 'true', 'yes', 'on'].includes(v);
@@ -288,9 +288,9 @@ async function listMessageIds(query: string, maxResults = 100): Promise<string[]
   return ((json.messages ?? []) as Array<{ id: string }>).map((m) => m.id);
 }
 /** List ALL message ids for a query, following nextPageToken until exhausted. The
- *  reconciliation sweeps (sent/replies) MUST be exhaustive: a single 100-result page meant a >100-message
- *  window (organic burst, or a mailbox flood deliberately pushing a real reply off page 1) silently dropped
- *  replies — defeating stop-on-reply. maxPages caps the work so a list-bomb can't hang/OOM the cron (10×100
+ *  reconciliation sweeps (sent/replies) MUST be exhaustive: a single 100-result page would silently drop replies in a
+ *  >100-message window (organic burst, or a mailbox flood deliberately pushing a real reply off page 1),
+ *  defeating stop-on-reply. maxPages caps the work so a list-bomb can't hang/OOM the cron (10×100
  *  = 1000 ids covers any realistic window; hitting the cap is rare and logged by the caller). Idempotent. */
 async function listAllMessageIds(query: string, maxPages = 10): Promise<string[]> {
   const ids: string[] = [];
@@ -337,8 +337,8 @@ export async function createDraft(input: DraftInput): Promise<DraftRef> {
     `Subject: ${subject}\r\n` +
     threadHeaders +
     'MIME-Version: 1.0\r\n';
-  // Flag OFF (default): byte-identical to the pre-flag text/plain shape (pinned by the Touch-1 snapshot
-  // test). Flag ON: the reflow-safe multipart form (see the GTM_DRAFT_HTML block comment above).
+  // Flag OFF (default): a single text/plain part, pinned byte for byte by the Touch-1 snapshot
+  // test. Flag ON: the reflow-safe multipart form (see the GTM_DRAFT_HTML block comment above).
   const raw = base64url(
     commonHeaders +
       (htmlDraftsEnabled()

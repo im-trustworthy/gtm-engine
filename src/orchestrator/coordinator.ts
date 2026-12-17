@@ -215,7 +215,7 @@ export class Coordinator {
   private readonly enabled: boolean;
 
   constructor(private readonly config: Config) {
-    // A blank team id, or the `<...>` placeholder from an old example file, means Linear is not configured.
+    // A blank team id, or a `<...>` placeholder left unedited, means Linear is not configured.
     const teamId = config.linearTeamId.trim();
     this.enabled = Boolean(process.env.LINEAR_API_KEY) && teamId !== '' && !teamId.startsWith('<');
   }

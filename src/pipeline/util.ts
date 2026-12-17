@@ -7,7 +7,7 @@ import { normalizeHookId, canonicalizeHookId } from '../agents/hook-catalog';
  *  can verify the fresh-hook rule. Tolerant of either snake_case (db) or camelCase keys. Folds each id through
  *  canonicalizeHookId (not just form-normalize): historical run_memory can hold semantic one-offs
  *  (board-reporting-retail) and pre-canonicalization format drift, and the exclusion set must speak the SAME
- *  canonical vocabulary the Drafter now emits, or a "fresh" pick would silently repeat a prior hook under an
+ *  canonical vocabulary the Drafter emits, or a "fresh" pick would silently repeat a prior hook under an
  *  alias. Ids that FORM-normalize to empty (blank / prefix-only garbage like 'hook-') are dropped FIRST — an
  *  empty id carries no content to fold, so it must never surface as an 'novel-angle' exclusion. A
  *  content-bearing id that maps to NO catalog hook deliberately DOES fold to 'novel-angle' — the same

@@ -94,7 +94,7 @@ export function pickPrimary(leads: QualifiedLead[]): QualifiedLead {
 /**
  * Open (idempotently) a ticket per qualified lead, mirror the contact to Supabase early (so the
  * ticket-id has a row to anchor to), post the SDR + AE journey, and return the leads with ticketId
- * set. The original (pre-GTM_ACCOUNT_TICKETS) behavior — called directly when the flag is off, and reused
+ * set. The per-contact path — called directly when GTM_ACCOUNT_TICKETS is off, and reused
  * by openTicketsByAccount for a single PRIMARY (`leads.length === 1`) plus its pre-anchored (re-engaged/
  * recycled) leads.
  *
@@ -130,8 +130,8 @@ export async function openTicketsPerContact(
   for (const lead of leads) {
     const c = lead.contact;
 
-    // Mirror the account first so the contact can FK to it (contacts.account_id existed since 0001
-    // but was never populated). Best-effort: a contact still mirrors without its account.
+    // Mirror the account first so the contact can FK to it (contacts.account_id). Best-effort: a
+    // contact still mirrors without its account.
     let accountId: string | null = null;
     const acct = accountByRef.get(c.accountRef);
     if (acct) {

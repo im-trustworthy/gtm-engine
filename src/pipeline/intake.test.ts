@@ -100,7 +100,7 @@ beforeEach(() => {
   mReconcile.mockReset().mockResolvedValue(1);
   mAdvance.mockReset().mockResolvedValue(1);
   mMarkSent.mockReset().mockResolvedValue(0);
-  // Intake calls the RETURNING variant; existing tests keep steering via mMarkSent's number, so the
+  // Intake calls the RETURNING variant; tests steer it via mMarkSent's number, so the
   // returning mock delegates: n from mMarkSent, a canned staged draft when n>0, ambiguous=false by default
   // (tests override with mockResolvedValueOnce for the ambiguity/edit cases).
   mMarkSentReturning.mockReset().mockImplementation(async (contactId: string, subject: string, sentAt: string) => {

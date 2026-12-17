@@ -70,7 +70,7 @@ export async function stage(ctx: RunContext, args: StageArgs): Promise<StageResu
   // for a contact revealed before THIS run — enrich()'s `enriched` set only ever covers reveals from
   // the run in progress. Fail-open to the empty map: a read failure then marks email-channel leads
   // approve_to_enrich — an over-ask the operator can see, never a silent not_needed that hides a lead
-  // forever — and full_name falls all the way back to the masked default, same as before this existed.
+  // forever — and full_name falls all the way back to the masked default.
   let emailOnFileIds = new Map<string, string | null>();
   try {
     emailOnFileIds = await getContactIdsWithWorkEmail(args.approved.map((r) => r.lead.contact.apolloContactId));
@@ -193,8 +193,8 @@ export async function stage(ctx: RunContext, args: StageArgs): Promise<StageResu
       } else {
         sendQueue.push({ apolloContactId: c.apolloContactId, channel: d.channel, hookId: d.hookId, body: d.body });
       }
-      // Log EVERY staged message — email + social (ab_log was social-only, so email A/B outcomes were
-      // never tracked). One row per draft for the Analyst's per-hook/variant rate analysis.
+      // Log EVERY staged message — email + social, so A/B outcomes are tracked on both channels.
+      // One row per draft for the Analyst's per-hook/variant rate analysis.
       if (contactUuid) {
         try {
           await appendAbLog({

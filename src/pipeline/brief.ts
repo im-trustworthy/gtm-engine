@@ -50,8 +50,8 @@ export function rollExhaustionLedger(ctx: RunContext): ExhaustionLedgerEntry[] {
 
 /** Registry of learnings `content` keys that MUST survive the nightly rebuild. brief.ts rebuilds `content` FROM
  *  SCRATCH each night (appendLearningsWithRetry) and appends it as the new active version — so any key NOT listed
- *  here is silently CLOBBERED on the next nightly (the single most common way to lose durable state in this
- *  repo). Every feature that persists cross-run state in learnings registers its key(s) HERE.
+ *  here is silently CLOBBERED on the next nightly (the easiest way to lose durable
+ *  state). Every feature that persists cross-run state in learnings registers its key(s) HERE.
  *
  *  CROSS-FILE CONTRACT (brief.ts ↔ orchestrator/requests.ts ↔ the adopt/consolidation lanes): the lanes
  *  that WRITE these keys BETWEEN nightly runs append their delta onto the freshest active learnings via
@@ -122,8 +122,8 @@ export function carryForwardPersistent(
   return out;
 }
 
-/** Back-compat alias: brief-ledger.test.ts (and any earlier call site) imports `carryForwardCoaching`. Identical
- *  behavior — now driven by the full registry above, not just the two coaching keys. */
+/** Alias of carryForwardPersistent under the name brief-ledger.test.ts imports. Same behavior: it carries
+ *  every key in the registry above, not just the two coaching keys. */
 export const carryForwardCoaching = carryForwardPersistent;
 
 /** Regen-dedup: drop any stamped rec whose id is already present in the operator's `adoptedStrategy`
@@ -350,14 +350,14 @@ export async function brief(ctx: RunContext, args: BriefArgs): Promise<MorningBr
   try {
     await appendLearningsWithRetry((parent) => {
       // Enriched content: the qualitative analyst note + the real outcome snapshot, so next run's
-      // agents read both the strategy AND the hard reply numbers. Populates the long-declared
+      // agents read both the strategy AND the hard reply numbers. Populates the
       // hookPerformance/conversionByTier learnings fields. The exhaustion FAILURE ledger rides
       // along here (ONE append/run — never per-close) so it reaches every agent next run. carryForwardPersistent
       // preserves every registered durable key (operator coaching + dedup ledger, and the adopt/
       // consolidation keys) so the nightly rebuild never drops them.
       // `pendingStrategyRecs`, not `strategyRecs`: these are the Analyst's recommendations AWAITING the
-      // operator's sign-off (recommend-only). Under the old key, agents read them as if they were adopted
-      // strategy. The key name now carries the authority level; prompts teach
+      // operator's sign-off (recommend-only). The key name carries the authority level, so agents never read
+      // them as adopted strategy; prompts teach
       // "pending = suggestions, never rules" (older learnings versions may still carry the legacy key).
       // NB: pendingStrategyRecs is intentionally NOT registered — it is REPLACED here every night, never carried.
       // Regen-dedup (WRITE side): filtered against `parent?.content?.adoptedStrategy` — the FRESHEST
@@ -378,7 +378,7 @@ export async function brief(ctx: RunContext, args: BriefArgs): Promise<MorningBr
 
       // Auto-adopt write side — apply the VERIFIED auto-adopt candidates against the FRESHEST parent's ledgers
       // (pure: candidates were fixed above; membership re-derives from `content`, which derives from
-      // `parent`, so a CAS re-run is deterministic). The two latches, per spec:
+      // `parent`, so a CAS re-run is deterministic). The two latches:
       //   • already in adoptedStrategy → skip (a nightly re-derivation must not duplicate);
       //   • in unadoptedIds → skip FOREVER (the operator reversed it once; auto never re-adopts — only a
       //     manual `adopt` can, which also clears the id from unadoptedIds in the adopt-gesture lane).

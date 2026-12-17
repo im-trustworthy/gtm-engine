@@ -25,7 +25,7 @@ function makeInput(over: Partial<BriefInput> = {}): BriefInput {
     ctx: makeRunContext(),
     leads: [makeQualifiedLead()],
     stage: makeStage(),
-    // creditsSpentTotal deliberately non-zero to prove the brief NO LONGER reads it for the spend line.
+    // creditsSpentTotal deliberately non-zero to prove the brief does NOT read it for the spend line.
     enrich: { enriched: [], queuedForApproval: [], creditsSpentTotal: 99 },
     analystNote: '',
     strategyRecs: [],

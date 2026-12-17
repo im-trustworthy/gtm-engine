@@ -50,7 +50,7 @@ export interface PlaybookDoc {
 }
 
 /** Per-hook reply/positive performance over a window (from ab_log; outcome learning). Rates key on the
- *  SENT denominator (migration 0022): a draft the operator never sent no longer drags a hook's rate down like a
+ *  SENT denominator (migration 0022): a draft the operator never sent does not drag a hook's rate down like a
  *  sent-but-ignored one. replyRate/positiveRate are null until at least one row on the group was sent (so a
  *  never-sent hook reads "—", not "0%"); the *Staged variants keep the legacy staged-denominator directional view. */
 export interface HookPerformanceRow {

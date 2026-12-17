@@ -4,7 +4,7 @@
 // side comes back through Gmail with hard 70-col wrapping (plain-text sends), the account signature
 // Gmail appends at send time, possibly quoted history (threaded follow-ups), and possibly
 // quoted-printable transfer encoding (extractBody base64url-decodes the part but does NOT decode
-// Content-Transfer-Encoding) or an HTML-only part (the GTM_DRAFT_HTML era). Both sides run through
+// Content-Transfer-Encoding) or an HTML-only part (drafts staged with GTM_DRAFT_HTML on). Both sides run through
 // the SAME pipeline; equality of the outputs ⇒ `normalized_identical = true` (sent verbatim).
 //
 // Deliberately CONSERVATIVE: dropping too much can only merge a real edit into "identical" (a lost
@@ -38,7 +38,7 @@ function isSignatureLine(line: string, names: readonly string[]): boolean {
  *  free-form (locale-dependent), so anchor on the ONLY reliable pieces: a line starting "On " whose
  *  terminal "wrote:" lands on the SAME line or (because Gmail hard-wraps the header at ~78 cols, and
  *  the break can fall anywhere — after the display name, before the <email>, mid-date) within the
- *  next 2 lines. Requiring an email/year token on the first line (the previous heuristic) missed the
+ *  next 2 lines. Requiring an email/year token on the first line would miss the
  *  common long-sender wrap and let the header survive as a fake extra paragraph — a false "edit" on
  *  every ordinary threaded follow-up. */
 const QUOTE_HEADER_START = /^On /;
@@ -70,7 +70,7 @@ export function decodeQuotedPrintableIfLikely(s: string): string {
   return decoded.includes('�') ? s : decoded; // invalid bytes ⇒ it was never QP — bail
 }
 
-/** Minimal HTML→text for the GTM_DRAFT_HTML era / HTML-only sent parts: block-level closes and <br>
+/** Minimal HTML→text for GTM_DRAFT_HTML drafts / HTML-only sent parts: block-level closes and <br>
  *  become newlines, tags drop, core entities decode. Not a general HTML renderer — the HTML we meet
  *  here is Gmail's own compose output over our known draft copy. Applied only when the text plainly
  *  looks like markup. */

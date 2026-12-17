@@ -41,7 +41,7 @@ function backoffMs(n: number, retryAfter?: string | null): number {
 
 /**
  * fetch with a per-attempt timeout + bounded retries. Returns the Response (INCLUDING a final non-2xx, so
- * the caller's existing `!res.ok` handling produces the same error message it always did). Throws only
+ * the caller's own `!res.ok` handling still produces its error message). Throws only
  * when every attempt fails with a network error / timeout. See the file header for the retry-mode contract.
  */
 export async function resilientFetch(url: string, init: RequestInit, opts: ResilientOpts): Promise<Response> {

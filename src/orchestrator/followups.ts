@@ -355,7 +355,7 @@ async function stageFollowupDraft(
 }
 
 /**
- * Surface a HELD due follow-up on its Linear card (the hold-visibility fix): resolve the contact→ticket link,
+ * Surface a HELD due follow-up on its Linear card: resolve the contact→ticket link,
  * then hand the reason to coordinator.surfaceHold (which adds `follow-up-held` + posts ONE comment, latched on
  * the label so a chronic hold never re-posts). Best-effort + ISOLATED: a hold NEVER persists/stages/advances,
  * so any Linear failure (or a contact with no ticket) is purely a board gap — it can't change hold semantics.

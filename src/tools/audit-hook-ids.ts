@@ -159,7 +159,7 @@ export function renderMigrationSql(sources: {
 
 // PostgREST caps a bare .select() at 1000 rows — an unpaged read of a large table would silently
 // TRUNCATE and emit a confident-but-incomplete migration. So every read pages in
-// PAGE-row strides until a short page. Dumb and obvious on purpose.
+// PAGE-row strides until a short page. Deliberately simple.
 const PAGE = 1000;
 
 /** ALL rows of `select(column)` from a table, paged past the PostgREST row cap. */

@@ -1,7 +1,7 @@
 // Ad-hoc requests-lane router (interaction layer) — on-demand, Phase-A-safe, NO send path.
 //
 // The operator labels a Linear ticket `request` with a plain-English ask. The PM reads it and PLANS a
-// TEAM: an ordered list of worker steps to fulfill it ("spin up the agents needed for any request").
+// TEAM: an ordered list of worker steps to fulfill it.
 // Each step's output threads into the next, so the PM can chain (e.g. research → draft). Workers:
 //   • research      — find external info (SDR + web/Apollo)
 //   • analysis      — assess/summarize/recommend over what we know (Analyst)
@@ -773,7 +773,7 @@ async function runCoaching(config: Config, coordinator: Coordinator, req: Labele
 // The nightly Analyst's `strategyRecs` land under `pendingStrategyRecs` on the Morning Brief — recommend-only,
 // never enforced, regenerated wholesale every night. This lane gives the operator a promotion
 // path: commenting `adopt R-xxxxxx` (+ the `request` label) on the Morning Brief ticket graduates that ONE rec
-// into `learnings.adoptedStrategy` — a BINDING directive every core prompt's KNOWLEDGE HIERARCHY now treats
+// into `learnings.adoptedStrategy` — a BINDING directive every core prompt's KNOWLEDGE HIERARCHY treats
 // like a coaching rule. `unadopt R-xxxxxx` reverses it (reversibly — a later `adopt` on the same id is always
 // allowed). Scope: the BRIEF ticket only, not prospect tickets — the grammar stays unambiguous, and the brief is
 // where the rec is actually shown.

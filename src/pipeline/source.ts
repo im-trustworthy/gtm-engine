@@ -20,7 +20,7 @@ import { HOOK_CATALOG } from '../agents/hook-catalog';
 
 /**
  * The hard-exclusion text for a segment with a size floor, or null when it has none. Callers inject
- * nothing at all in the null case, so a profile without floors produces the same input as before.
+ * nothing at all in the null case, so a profile without floors adds nothing to the input.
  */
 export function sizeFloorBrief(segment: Segment): { hardExclusions: string; focusAddendum: string } | null {
   const floor = segment.sizeFloor;

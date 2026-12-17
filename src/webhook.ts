@@ -137,8 +137,8 @@ async function handleLinear(req: IncomingMessage, res: ServerResponse): Promise<
   }
   const action = String(payload?.action ?? '');
   const m = runNowMatch(payload, RUN_NOW_LABEL, RUN_NOW_LABEL_ID);
-  // Always log the label shape for Issue events so the FIRST real webhook reveals whether Linear sends
-  // names or ids (→ set GTM_RUN_NOW_LABEL_ID if it's ids-only).
+  // Always log the label shape for Issue events, so the log shows whether Linear sends label names or
+  // only ids (→ set GTM_RUN_NOW_LABEL_ID if it's ids-only).
   if (m.isIssue) {
     process.stderr.write(`[webhook] linear Issue (action=${action}) labels=${JSON.stringify(m.names)} labelIds=${JSON.stringify(m.ids)} match=${m.matched}\n`);
   }

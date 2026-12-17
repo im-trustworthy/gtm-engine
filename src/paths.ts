@@ -1,4 +1,4 @@
-// Repo-root path resolution shared across the scaffold.
+// Repo-root path resolution shared across the codebase.
 //
 // SAFETY: pure path math. No I/O, no network, no agent calls.
 
