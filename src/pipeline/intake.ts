@@ -337,6 +337,13 @@ export async function intake(ctx: RunContext, coordinator: Coordinator): Promise
   let intakeTickets: IntakeTicketRef[] = [];
   try {
     intakeTickets = await listIntakeTickets(ctx.config.linearTeamId);
+    // GTM_OPERATOR_LINEAR_USERS: a ticket's description reaches the SDRs only when an operator added the
+    // `intake` label and nobody else has edited it since (Coordinator.keepOperatorLabelled).
+    if ((ctx.config.operatorLinearUsers ?? []).length > 0) {
+      const { kept, dropped } = await coordinator.keepOperatorLabelled(intakeTickets, 'intake');
+      for (const d of dropped) gaps.push(gap('intake', `intake ticket "${d.issue.title}" not read: ${d.reason}`));
+      intakeTickets = kept;
+    }
     signalReport = intakeTickets.find((t) => /signal report/i.test(t.title))?.body ?? null;
     if (!signalReport) gaps.push(gap('intake', 'no signal report ticket found — proceeding on Apollo and web signals'));
   } catch (e) {

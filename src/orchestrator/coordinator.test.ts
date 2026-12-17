@@ -22,6 +22,8 @@ const linearMocks = vi.hoisted(() => ({
   listTeamIssuesWithSignals: vi.fn(),
   listLabeledIssues: vi.fn(),
   listIssuesInState: vi.fn(),
+  getIssueAttribution: vi.fn(),
+  getViewer: vi.fn(),
 }));
 vi.mock('../integrations/linear', () => linearMocks);
 
@@ -630,7 +632,11 @@ describe('Coordinator — comments are scoped to the operator allowlist', () => 
     const card = { id: 'i2', identifier: 'GTM-2', title: 't', body: '', stateName: 'PM Review', priority: 0, labels: [],
       comments: [stranger('please rewrite'), op('shorter subject')] };
     linearMocks.listIssuesInState.mockResolvedValue([card]);
-    linearMocks.listLabeledIssues.mockResolvedValue([{ ...card, stateName: 'Backlog' }]);
+    linearMocks.listLabeledIssues.mockResolvedValue([{ ...card, stateName: 'Backlog', labels: [{ id: 'lb_req', name: 'request' }] }]);
+    linearMocks.getViewer.mockResolvedValue({ id: 'engine-id', email: null });
+    linearMocks.getIssueAttribution.mockResolvedValue({
+      creator: { id: OP_ID, email: null }, labels: [{ id: 'lb_req', name: 'request' }], history: [], complete: true,
+    });
     const coord = makeCoordinator([OP_ID]);
     await coord.init();
     const [pm] = await coord.listPmReviewCards();
@@ -646,5 +652,95 @@ describe('Coordinator — comments are scoped to the operator allowlist', () => 
     await coord.init();
     const comments = await coord.getComments('i1');
     expect(comments.map((c) => c.userId)).toEqual([OP_ID, 'bot-id']);
+  });
+});
+
+// `request` labels: Linear does not put an author on a label, so with the allowlist set the Coordinator
+// reads the issue history (attribution.ts) and leaves alone a request no operator asked for.
+describe('Coordinator — request labels are attributed under the operator allowlist', () => {
+  const OP_ID = '6f1c2a3b-4d5e-4f60-8a7b-9c0d1e2f3a4b';
+  type Person = { id: string; email: string | null };
+  const op: Person = { id: OP_ID, email: null };
+  const stranger: Person = { id: 'not-listed', email: 'robin@elsewhere.example' };
+  const engine: Person = { id: 'engine-id', email: null };
+  const reqIssue = (id: string) => ({ id, identifier: `GTM-${id}`, title: 'please check', body: 'the ask', stateName: 'Backlog', priority: 0,
+    labels: [{ id: 'lb_req', name: 'request' }], comments: [] });
+  const attribution = (o: { creator?: Person | null; history?: unknown[]; complete?: boolean } = {}) => ({
+    creator: o.creator === undefined ? stranger : o.creator, labels: [{ id: 'lb_req', name: 'request' }], history: o.history ?? [], complete: o.complete ?? true,
+  });
+  const added = (by: Person | null, at = '2026-01-02T00:00:00Z') =>
+    ({ createdAt: at, actor: by, addedLabelIds: ['lb_req'], updatedDescription: false, descriptionEditors: [], titleChanged: false });
+  const edited = (by: Person | null, at: string) =>
+    ({ createdAt: at, actor: by, addedLabelIds: [], updatedDescription: true, descriptionEditors: by ? [by] : [], titleChanged: false });
+
+  function makeCoordinator(operators: string[]): Coordinator {
+    return new Coordinator({ ...loadConfig(), linearTeamId: 'team_test', operatorLinearUsers: operators });
+  }
+  beforeEach(() => {
+    process.env.LINEAR_API_KEY = 'test-key';
+    for (const fn of Object.values(linearMocks)) fn.mockReset();
+    linearMocks.ensureWorkflowStates.mockResolvedValue({});
+    linearMocks.ensureLabels.mockResolvedValue({});
+    linearMocks.getViewer.mockResolvedValue(engine);
+  });
+  afterEach(() => {
+    delete process.env.LINEAR_API_KEY;
+  });
+
+  it('keeps a request an operator labelled and drops one a stranger labelled, with a gap', async () => {
+    linearMocks.listLabeledIssues.mockResolvedValue([reqIssue('1'), reqIssue('2')]);
+    linearMocks.getIssueAttribution.mockImplementation(async (id: string) =>
+      attribution({ history: [added(id === '1' ? op : stranger)] }));
+    const coord = makeCoordinator([OP_ID]);
+    await coord.init();
+    const out = await coord.listRequests();
+    expect(out.map((i) => i.id)).toEqual(['1']);
+    expect(coord.gaps.some((g) => /GTM-2\] request not acted on: the `request` label was added by someone not in GTM_OPERATOR_LINEAR_USERS/.test(g.message))).toBe(true);
+    expect(linearMocks.setIssueLabels).not.toHaveBeenCalled(); // the label is left for the operator
+  });
+
+  it('drops a request whose description a stranger edited after the operator labelled it', async () => {
+    linearMocks.listLabeledIssues.mockResolvedValue([reqIssue('1')]);
+    linearMocks.getIssueAttribution.mockResolvedValue(attribution({ history: [added(op), edited(stranger, '2026-01-03T00:00:00Z')] }));
+    const coord = makeCoordinator([OP_ID]);
+    await coord.init();
+    expect(await coord.listRequests()).toEqual([]);
+    expect(coord.gaps.some((g) => /title or description was changed after/.test(g.message))).toBe(true);
+  });
+
+  it('the engine\'s own edits after the label do not void it', async () => {
+    linearMocks.listLabeledIssues.mockResolvedValue([reqIssue('1')]);
+    linearMocks.getIssueAttribution.mockResolvedValue(attribution({ history: [added(op), edited(engine, '2026-01-03T00:00:00Z')] }));
+    const coord = makeCoordinator([OP_ID]);
+    await coord.init();
+    expect((await coord.listRequests()).map((i) => i.id)).toEqual(['1']);
+  });
+
+  it('when the engine\'s own user cannot be read, its edits count as anyone else\'s', async () => {
+    linearMocks.getViewer.mockRejectedValue(new Error('linear 500'));
+    linearMocks.listLabeledIssues.mockResolvedValue([reqIssue('1')]);
+    linearMocks.getIssueAttribution.mockResolvedValue(attribution({ history: [added(op), edited(engine, '2026-01-03T00:00:00Z')] }));
+    const coord = makeCoordinator([OP_ID]);
+    await coord.init();
+    expect(await coord.listRequests()).toEqual([]);
+    expect(coord.gaps.some((g) => /engine's own Linear user/.test(g.message))).toBe(true);
+  });
+
+  it('a history read failure drops the ticket rather than trusting it', async () => {
+    linearMocks.listLabeledIssues.mockResolvedValue([reqIssue('1')]);
+    linearMocks.getIssueAttribution.mockRejectedValue(new Error('linear 500'));
+    const coord = makeCoordinator([OP_ID]);
+    await coord.init();
+    expect(await coord.listRequests()).toEqual([]);
+    expect(coord.gaps.some((g) => /history could not be read: linear 500/.test(g.message))).toBe(true);
+  });
+
+  it('without the allowlist nothing is looked up and every request is kept', async () => {
+    linearMocks.listLabeledIssues.mockResolvedValue([reqIssue('1')]);
+    const coord = makeCoordinator([]);
+    await coord.init();
+    expect((await coord.listRequests()).map((i) => i.id)).toEqual(['1']);
+    expect(linearMocks.getIssueAttribution).not.toHaveBeenCalled();
+    expect(linearMocks.getViewer).not.toHaveBeenCalled();
   });
 });

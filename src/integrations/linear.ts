@@ -39,6 +39,101 @@ async function gql<T>(query: string, variables: Record<string, unknown>): Promis
   return json.data as T;
 }
 
+/** The Linear user the engine's API key acts as. Its own edits to tickets are attributed to it. */
+export async function getViewer(): Promise<{ id: string; email: string | null }> {
+  const data = await gql<{ viewer: { id: string; email?: string | null } }>(`query { viewer { id email } }`, {});
+  return { id: data.viewer.id, email: data.viewer.email ?? null };
+}
+
+type HistoryUser = { id?: string | null; email?: string | null } | null | undefined;
+const historyPerson = (u: HistoryUser): { id: string | null; email: string | null } | null =>
+  u && (u.id || u.email) ? { id: u.id ?? null, email: u.email ?? null } : null;
+
+/**
+ * Who created an issue, its current labels, and the history entries that matter for attribution: label
+ * additions and title or description changes, each with the user who made it (src/orchestrator/attribution.ts
+ * judges them). Linear pages history newest first; this reads up to `maxEntries` and sets `complete: false`
+ * when there is more. Throws when the issue cannot be read.
+ */
+export async function getIssueAttribution(
+  issueId: string,
+  maxEntries = 250,
+): Promise<{
+  creator: { id: string | null; email: string | null } | null;
+  labels: Array<{ id: string; name: string }>;
+  history: Array<{
+    createdAt: string;
+    updatedAt: string;
+    actor: { id: string | null; email: string | null } | null;
+    addedLabelIds: string[];
+    updatedDescription: boolean;
+    descriptionEditors: Array<{ id: string | null; email: string | null }>;
+    titleChanged: boolean;
+  }>;
+  complete: boolean;
+}> {
+  type Page = {
+    issue: {
+      creator?: HistoryUser;
+      labels: { nodes: Array<{ id: string; name: string }> };
+      history: {
+        nodes: Array<{
+          createdAt: string;
+          updatedAt?: string | null;
+          actor?: HistoryUser;
+          addedLabelIds?: string[] | null;
+          updatedDescription?: boolean | null;
+          descriptionUpdatedBy?: Array<{ id?: string | null; email?: string | null }> | null;
+          fromTitle?: string | null;
+          toTitle?: string | null;
+        }>;
+        pageInfo: { hasNextPage: boolean; endCursor?: string | null };
+      };
+    } | null;
+  };
+  const history: Awaited<ReturnType<typeof getIssueAttribution>>['history'] = [];
+  let creator: ReturnType<typeof historyPerson> = null;
+  let labels: Array<{ id: string; name: string }> = [];
+  let after: string | null = null;
+  let complete = false;
+  while (history.length < maxEntries) {
+    const data: Page = await gql<Page>(
+      `query($id: String!, $after: String) {
+         issue(id: $id) {
+           creator { id email }
+           labels { nodes { id name } }
+           history(first: 50, after: $after) {
+             nodes { createdAt updatedAt actor { id email } addedLabelIds updatedDescription descriptionUpdatedBy { id email } fromTitle toTitle }
+             pageInfo { hasNextPage endCursor }
+           }
+         }
+       }`,
+      { id: issueId, after },
+    );
+    if (!data.issue) throw new Error(`Linear issue ${issueId} not found`);
+    creator = historyPerson(data.issue.creator);
+    labels = data.issue.labels.nodes;
+    for (const n of data.issue.history.nodes) {
+      history.push({
+        createdAt: n.createdAt,
+        updatedAt: n.updatedAt ?? n.createdAt,
+        actor: historyPerson(n.actor),
+        addedLabelIds: n.addedLabelIds ?? [],
+        updatedDescription: Boolean(n.updatedDescription),
+        descriptionEditors: (n.descriptionUpdatedBy ?? []).map((u) => historyPerson(u)).filter((p): p is { id: string | null; email: string | null } => p !== null),
+        titleChanged: n.fromTitle != null || n.toTitle != null,
+      });
+    }
+    const { hasNextPage, endCursor } = data.issue.history.pageInfo;
+    if (!hasNextPage || !endCursor) {
+      complete = true;
+      break;
+    }
+    after = endCursor;
+  }
+  return { creator, labels, history, complete };
+}
+
 export interface IntakeTicket {
   id: string;
   title: string;

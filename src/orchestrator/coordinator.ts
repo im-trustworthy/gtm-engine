@@ -23,6 +23,8 @@ import {
   getIssueComments,
   listLabeledIssues,
   setIssueLabels,
+  getIssueAttribution,
+  getViewer,
   type WorkflowStateSpec,
   type LabelSpec,
   type TeamIssueSignal,
@@ -32,6 +34,7 @@ import {
 import { getContactTicketId, setContactTicketId } from '../integrations/supabase';
 import { DISPOSITION_GESTURE_LABELS } from './disposition';
 import { scopeCommentsToOperators } from './gesture';
+import { labelAttribution } from './attribution';
 import { gap, errMsg } from '../pipeline/util';
 
 /** The ticket lifecycle — created on the team if missing. 'Approved' and 'Held' are the operator's
@@ -228,6 +231,51 @@ export class Coordinator {
     return scopeCommentsToOperators(issue, this.config.operatorLinearUsers ?? []);
   }
 
+  /** The Linear user the engine's API key acts as, read once. Null when it cannot be read: the engine's own
+   *  edits then count as anyone else's, which can only drop a ticket, never admit one. */
+  private viewer: Promise<{ id: string; email: string | null } | null> | null = null;
+
+  /** The engine's own Linear user as lowercased id and email, for attribution.ts: its edits to a ticket
+   *  are allowed, but it never counts as the one who added a label. */
+  private async engineIdentity(): Promise<string[]> {
+    if (!this.viewer) {
+      this.viewer = getViewer().catch((e: unknown) => {
+        this.gaps.push(gap('coordinator', `could not read the engine's own Linear user (its edits will not count as trusted): ${errMsg(e)}`));
+        return null;
+      });
+    }
+    const v = await this.viewer;
+    return v ? [v.id.toLowerCase(), ...(v.email ? [v.email.toLowerCase()] : [])] : [];
+  }
+
+  /**
+   * With GTM_OPERATOR_LINEAR_USERS set, keep only the tickets whose `labelName` label a listed operator added
+   * and whose title and description nobody outside the list has changed since (attribution.ts has the rule).
+   * Every other ticket is dropped with its reason, for the caller to report; a ticket whose history cannot
+   * be read is dropped too. Without the list, every ticket is kept.
+   */
+  async keepOperatorLabelled<T extends { id: string; title: string; identifier?: string }>(
+    issues: T[],
+    labelName: string,
+  ): Promise<{ kept: T[]; dropped: Array<{ issue: T; reason: string }> }> {
+    const operators = this.config.operatorLinearUsers ?? [];
+    if (operators.length === 0) return { kept: issues, dropped: [] };
+    if (!this.enabled) return { kept: [], dropped: issues.map((issue) => ({ issue, reason: 'Linear is not configured, so who added the label cannot be checked' })) };
+    const engine = await this.engineIdentity();
+    const kept: T[] = [];
+    const dropped: Array<{ issue: T; reason: string }> = [];
+    for (const issue of issues) {
+      try {
+        const verdict = labelAttribution(await getIssueAttribution(issue.id), labelName, operators, engine);
+        if (verdict.ok) kept.push(issue);
+        else dropped.push({ issue, reason: verdict.reason });
+      } catch (e) {
+        dropped.push({ issue, reason: `its history could not be read: ${errMsg(e)}` });
+      }
+    }
+    return { kept, dropped };
+  }
+
   async init(): Promise<void> {
     if (!this.enabled) {
       this.gaps.push(gap('coordinator', 'Linear not configured — ticket lifecycle + brief delivery skipped'));
@@ -248,15 +296,21 @@ export class Coordinator {
     }
   }
 
-  /** List the ad-hoc request lane (tickets labeled `request`) for the requests router. */
+  /** List the ad-hoc request lane (tickets labeled `request`) for the requests router. With
+   *  GTM_OPERATOR_LINEAR_USERS set, a ticket whose `request` label is not attributed to an operator is left
+   *  alone (label kept) and reported. */
   async listRequests(): Promise<LabeledIssue[]> {
     if (!this.enabled) return [];
+    let issues: LabeledIssue[];
     try {
-      return (await listLabeledIssues(this.config.linearTeamId, 'request')).map((i) => this.operatorComments(i));
+      issues = (await listLabeledIssues(this.config.linearTeamId, 'request')).map((i) => this.operatorComments(i));
     } catch (e) {
       this.gaps.push(gap('coordinator', `listRequests failed: ${errMsg(e)}`));
       return [];
     }
+    const { kept, dropped } = await this.keepOperatorLabelled(issues, 'request');
+    for (const d of dropped) this.gaps.push(gap('coordinator', `[${d.issue.identifier}] request not acted on: ${d.reason}`));
+    return kept;
   }
 
   /** PM Review queue (GTM_PM_REVIEW_QUEUE) — issues sitting in the 'PM Review' COLUMN, worked as a queue

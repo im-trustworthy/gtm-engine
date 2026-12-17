@@ -40,6 +40,7 @@ import { intake } from './intake';
 import { findContactByThreadId, findContactIdByEmail, reconcileEmailReplyOutcome, advanceLifecycleStage, markEmailDraftSent, markEmailDraftSentReturning, insertDraftEdit, getRecentDraftEdits, stampAbLogSentFromDrafts, hasApprovedEmailDraftForContact, igniteOrAnchorCampaign, stopCampaign, getContactTicketId, markContactEmailBounced } from '../integrations/supabase';
 import { listRepliesSince, listSentSince, getMessageBody } from '../integrations/gmail';
 import { loadMeetingTranscripts } from '../integrations/drive';
+import { listIntakeTickets } from '../integrations/linear';
 import type { Coordinator } from '../orchestrator/coordinator';
 import { makeRunContext } from '../testkit/fixtures';
 
@@ -628,5 +629,41 @@ describe('intake — edit mining', () => {
     const res = await intake(ctx, mCoord);
     expect(res.recentDraftEdits).toEqual([]);
     expect(res.gaps.some((g) => /draft-edits load failed/i.test(g.message))).toBe(true);
+  });
+});
+
+// GTM_OPERATOR_LINEAR_USERS: the signal report's description goes straight to the SDRs, so an intake ticket
+// counts only when the Coordinator attributes its `intake` label to an operator.
+describe('intake — intake tickets under the operator allowlist', () => {
+  const mIntake = listIntakeTickets as unknown as ReturnType<typeof vi.fn>;
+  const report = { id: 'it1', title: 'Signal report — week 2', body: 'Northwind Labs opened a Denver office' };
+  const coordWith = (keep: (tickets: unknown[]) => { kept: unknown[]; dropped: Array<{ issue: { title: string }; reason: string }> }) =>
+    ({ ...mCoord, keepOperatorLabelled: vi.fn(async (tickets: unknown[]) => keep(tickets)) }) as unknown as Coordinator;
+  const withOperators = () => {
+    const ctx = makeRunContext();
+    return makeRunContext({ config: { ...ctx.config, operatorLinearUsers: ['6f1c2a3b-4d5e-4f60-8a7b-9c0d1e2f3a4b'] } });
+  };
+
+  it('drops a signal report whose label is not attributed, and says why', async () => {
+    mIntake.mockResolvedValueOnce([report]);
+    const coord = coordWith((t) => ({ kept: [], dropped: t.map(() => ({ issue: report, reason: 'the `intake` label was added by someone not in GTM_OPERATOR_LINEAR_USERS' })) }));
+    const res = await intake(withOperators(), coord);
+    expect(res.signalReport).toBeNull();
+    expect(res.intakeTickets).toEqual([]);
+    expect(res.gaps.some((g) => /intake ticket "Signal report — week 2" not read: the `intake` label was added by someone not in/.test(g.message))).toBe(true);
+  });
+
+  it('keeps an attributed signal report', async () => {
+    mIntake.mockResolvedValueOnce([report]);
+    const res = await intake(withOperators(), coordWith((t) => ({ kept: t, dropped: [] })));
+    expect(res.signalReport).toBe(report.body);
+  });
+
+  it('without the allowlist the Coordinator is not asked', async () => {
+    mIntake.mockResolvedValueOnce([report]);
+    const coord = coordWith((t) => ({ kept: [], dropped: [] }));
+    const res = await intake(makeRunContext(), coord);
+    expect(res.signalReport).toBe(report.body);
+    expect((coord as unknown as { keepOperatorLabelled: ReturnType<typeof vi.fn> }).keepOperatorLabelled).not.toHaveBeenCalled();
   });
 });

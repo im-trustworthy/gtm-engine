@@ -226,10 +226,17 @@ board (comma-separated; names are refused because anyone can change theirs). The
 comments from everyone else, for approvals, holds, outcomes, dispositions and requests alike, and
 still reads the agents' own comments, which start with a bold agent heading.
 
-Linear does not record who applied a label or moved a card, so while the list is set an `approved`
-label or a move to Approved is not acted on by itself: the run reports the ticket, and you approve it
-with a comment. A `hold` label or the Held column still holds. The other labels in the tables above,
-and the description of a `request` or `intake` ticket, are still read whoever added them.
+A `request` or `intake` ticket counts only when the ticket's history in Linear shows that a listed
+person added the label (or created the ticket with it) and that nobody else has changed its title or
+description since. Edits the engine makes under its own Linear user are allowed. Any other `request` or
+`intake` ticket is left as it is and reported in the run's gaps, with the reason. To use it, have a
+listed person remove the label and add it again. A ticket whose history cannot be read, or runs past
+250 entries, is skipped the same way.
+
+Linear does not record who moved a card, and the engine does not look up who added any other label,
+so while the list is set an `approved` label or a move to Approved is not acted on by itself: the run
+reports the ticket, and you approve it with a comment. A `hold` label or the Held column still holds.
+The other labels in the tables above are still read whoever added them.
 
 The engine adds its own labels to explain where a ticket stands:
 
@@ -297,7 +304,8 @@ A few rules of thumb:
   profile documents and the same QA check, and an edit QA does not pass is not applied.
 - **Your commands only.** Comments the agents post start with a bold agent heading (for example
   `**PM**`), and the engine never reads its own comments as approvals or holds. Set
-  `GTM_OPERATOR_LINEAR_USERS` to read commands only from the people you list.
+  `GTM_OPERATOR_LINEAR_USERS` to read commands, `request` tickets and `intake` tickets only from the
+  people you list.
 - **You stay in the loop.** Every email waits in your drafts folder. Nothing leaves your account
   unless you press Send.
 
